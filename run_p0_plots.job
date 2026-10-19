@@ -1,0 +1,22 @@
+#!/bin/bash --login
+#SBATCH --job-name=p0_plots
+#SBATCH --output=logs/slurm_p0_plots_%j.out
+#SBATCH --partition=standard
+#SBATCH --time=02:00:00
+#SBATCH --mem=32G
+#SBATCH --cpus-per-task=8
+#SBATCH --mail-type=end,fail
+#SBATCH --mail-user=agatha.majcher@tu-berlin.de
+
+cd /beegfs/scratch/agma/pypsa-rsa
+
+MAMBA_EXE='/beegfs/home/users/a/agma/.pixi/envs/micromamba/bin/micromamba'
+MAMBA_ROOT='/beegfs/home/users/a/agma/.local/share/mamba'
+PYPSA_ENV='/beegfs/home/users/a/agma/.pixi/envs/pypsa-rsa'
+
+# Re-plot only (networks already solved) -- same top-level target as usual (solve_all),
+# but deliberately WITHOUT -F: solved.nc is untouched, only plot_network_sa.py's mtime
+# changed today (REINVEST_FRACTION fix), so snakemake's normal staleness check should only
+# re-run the plot_network rule for the 4 active P0 scenarios, not force a re-solve.
+$MAMBA_EXE run --root-prefix $MAMBA_ROOT -p $PYPSA_ENV \
+    snakemake solve_all -j 4
