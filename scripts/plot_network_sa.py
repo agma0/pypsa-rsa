@@ -532,10 +532,15 @@ def plot_pathway(n, opts, gen_emissions_df=None, scenario_name="", ct_rates=None
     emissions intensity, fossil+curtailment, battery storage, newbuild+CT revenue."""
     tech_colors = opts["tech_colors"]
     nice_names  = opts.get("nice_names", {})
-    REINVEST_FRACTION = 0.5
 
     periods = list(n.investment_periods) if (n.multi_invest and len(n.investment_periods) > 0) \
               else [int(str(n.snapshots[0])[:4])]
+    # P0's reinvestment constraint (add_ct_reinvestment_constraint, <=2 periods) requires
+    # 100% of CT revenue on top of the baseline build, not a 50/50 split -- that fraction
+    # only applies to the separate P1 multi-year constraint
+    # (add_ct_reinvestment_constraint_multiyear, >2 periods). Mirrors the dispatch logic in
+    # prepare_and_solve_network.py.
+    REINVEST_FRACTION = 0.5 if len(periods) > 2 else 1.0
 
     # ── 1. Capacity [GW] per period ────────────────────────────────────────────
     cap_rows = {}
@@ -765,17 +770,19 @@ def plot_pathway(n, opts, gen_emissions_df=None, scenario_name="", ct_rates=None
     ct_total_vals = cost_carrier_df.sum(axis=1).reindex(periods).fillna(0).values
     ct_rev_vals   = ct_rev_s.reindex(periods).fillna(0).values
     if "_R" in scenario_name:
-        # 50% reinvested → within bars as downward hatch
-        reinvest_vals = ct_rev_vals * 0.5
+        # reinvested share → within bars as downward hatch (100% for P0, 50% for P1)
+        reinvest_vals = ct_rev_vals * REINVEST_FRACTION
         ax_cost.bar(x, reinvest_vals,
                     bottom=ct_total_vals - reinvest_vals, width=bw,
                     color="white", alpha=0.7, hatch="\\\\",
-                    label="CT reinvested (50%)", edgecolor="#888888")
-        # other 50% leaves sector → on top in gray
-        ax_cost.bar(x, reinvest_vals,
-                    bottom=ct_total_vals, width=bw,
-                    color="#aaaaaa", alpha=0.7, hatch="//",
-                    label="CO₂ Cost (50%)", edgecolor="#555555")
+                    label=f"CT reinvested ({REINVEST_FRACTION:.0%})", edgecolor="#888888")
+        if REINVEST_FRACTION < 1.0:
+            # remaining share leaves the sector → stacked on top in gray
+            leftover_vals = ct_rev_vals - reinvest_vals
+            ax_cost.bar(x, leftover_vals,
+                        bottom=ct_total_vals, width=bw,
+                        color="#aaaaaa", alpha=0.7, hatch="//",
+                        label=f"CO₂ Cost ({1 - REINVEST_FRACTION:.0%})", edgecolor="#555555")
     else:
         ax_cost.bar(x, ct_rev_vals,
                     bottom=ct_total_vals, width=bw,
