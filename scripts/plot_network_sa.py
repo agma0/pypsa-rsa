@@ -367,16 +367,23 @@ def plot_total_cost_bar(n, opts, ax=None, gen_emissions_df=None, total_emissions
 
     fixed_cost, variable_cost = aggregate_costs(n)
 
-    # sum over duplicate component rows and all investment periods, then group
+    # Target year only (2030) — keeps the bars on the same basis as the carbon-tax
+    # text below, instead of summing 2025+2030 annualised rates into a meaningless
+    # combined "/a" figure (two different years' annual run-rates aren't additive).
+    target_y = n.investment_periods[-1] if len(n.investment_periods) > 0 else None
+
+    # sum over duplicate component rows, then group
     fc_raw = fixed_cost.groupby(level=0).sum()
     vc_raw = variable_cost.groupby(level=0).sum()
+    fc_col = fc_raw[target_y] if target_y is not None else fc_raw.sum(axis=1)
+    vc_col = vc_raw[target_y] if target_y is not None else vc_raw.sum(axis=1)
 
     # grid (AC line) capital cost — kept separate before grouping
-    grid_fc = fc_raw.loc["AC line"].sum() if "AC line" in fc_raw.index else 0.0
+    grid_fc = fc_col.loc["AC line"] if "AC line" in fc_col.index else 0.0
 
     drop = {"load", "load_shedding", "AC transformer", "AC line", "AC-AC"}
-    fc = group_carriers(fc_raw.sum(axis=1).drop(index=drop, errors="ignore"))
-    vc = group_carriers(vc_raw.sum(axis=1).drop(index=drop, errors="ignore"))
+    fc = group_carriers(fc_col.drop(index=drop, errors="ignore"))
+    vc = group_carriers(vc_col.drop(index=drop, errors="ignore"))
 
     # Model stores costs in R/kW (capital) and R/kWh (marginal) instead of PyPSA's
     # expected R/MW and R/MWh — multiply by 1000 to get correct ZAR values for display.
@@ -387,7 +394,10 @@ def plot_total_cost_bar(n, opts, ax=None, gen_emissions_df=None, total_emissions
 
     from _helpers import get_as_dense
     load_p = get_as_dense(n, "Load", "p_set", n.snapshots).sum(axis=1)
-    total_load = (n.snapshot_weightings.generators * load_p).sum()
+    if target_y is not None:
+        total_load = (n.snapshot_weightings.generators.loc[target_y] * load_p.loc[target_y]).sum()
+    else:
+        total_load = (n.snapshot_weightings.generators * load_p).sum()
 
     print(f"[cost bar] total_load={total_load/1e6:.1f} TWh, "
           f"FC={fc.sum()/1e9:.2f} bn ZAR, VC={vc.sum()/1e9:.2f} bn ZAR, "
@@ -442,23 +452,13 @@ def plot_total_cost_bar(n, opts, ax=None, gen_emissions_df=None, total_emissions
             lambda c: CARRIER_REMAP.get(c, c)
         )
         co2_cost_total = pd.Series(0.0, index=carrier_map.unique())
-        for y in n.investment_periods:
-            if y not in gen_emissions_df.index:
-                continue
-            co2_cost_y = energy_all.loc[y, common] * gen_emissions_df.loc[y, common] * ct_rate / 1000
-            co2_cost_total = co2_cost_total.add(
-                co2_cost_y.groupby(carrier_map).sum(), fill_value=0
-            )
+        if target_y is not None and target_y in gen_emissions_df.index:
+            co2_cost_y = energy_all.loc[target_y, common] * gen_emissions_df.loc[target_y, common] * ct_rate / 1000
+            co2_cost_total = co2_cost_y.groupby(carrier_map).sum()
         co2_by_carrier = co2_cost_total[
             (~co2_cost_total.index.isin(CARRIER_DROP)) & (co2_cost_total > 0)
         ] / total_load
-        # Summary text: CO2 cost for target year only (consistent with total_emissions = co2_2030)
-        target_y = n.investment_periods[-1] if len(n.investment_periods) > 0 else None
-        if target_y is not None and target_y in gen_emissions_df.index:
-            co2_target = energy_all.loc[target_y, common] * gen_emissions_df.loc[target_y, common] * ct_rate / 1000
-            co2_cost_bn = co2_target.groupby(carrier_map).sum().sum() / 1e9
-        else:
-            co2_cost_bn = co2_by_carrier.sum() * total_load / 1e9
+        co2_cost_bn = co2_by_carrier.sum() * total_load / 1e9
         print(f"[cost bar] CO2 bar={co2_by_carrier.sum():.1f} R/MWh  "
               f"({target_y} only: {co2_cost_bn:.1f} bn ZAR)")
         bottom_co2 = 0.0
