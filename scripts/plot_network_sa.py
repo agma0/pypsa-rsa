@@ -358,9 +358,18 @@ def plot_total_energy_pie(n, opts, ax=None):
 
 #############
 
-def plot_total_cost_bar(n, opts, ax=None, gen_emissions_df=None, total_emissions=None):
+# Scenarios with no carbon tax in the optimisation at all (carbon_tax='none'). Their CO2-tax
+# bar segment is a hypothetical illustrative cost (what this dispatch WOULD cost if taxed at the
+# headline rate), not a cost actually paid in the model -- same convention as the notebook's
+# p0_06_cost_breakdown.png (cell 72): hatch it and exclude it from "Total Costs".
+NO_CT_SCENARIOS = {'P0_BASE', 'P0_BASE_R'}
+
+
+def plot_total_cost_bar(n, opts, ax=None, gen_emissions_df=None, total_emissions=None, scenario=None):
     if ax is None:
         ax = plt.gca()
+
+    has_carbon_tax = scenario not in NO_CT_SCENARIOS if scenario is not None else True
 
     tech_colors = opts["tech_colors"]
     nice_names = opts["nice_names"]
@@ -399,6 +408,42 @@ def plot_total_cost_bar(n, opts, ax=None, gen_emissions_df=None, total_emissions
     else:
         total_load = (n.snapshot_weightings.generators * load_p).sum()
 
+    # CO2 tax cost by carrier -- computed here (ahead of the Marginal-Costs bar below) so it
+    # can be stripped back out of `vc` for carbon-tax scenarios. For CT/CT_R, add_electricity.py
+    # bakes the CT surcharge directly into n.generators_t.marginal_cost (emissions*carbon_tax
+    # added onto marginal_cost, lines ~939-941/1174) -- so `vc` above (built from the network's
+    # own marginal_cost) already includes it once. Drawing a *second*, independently-computed
+    # CO2 Tax bar on top of that without subtracting it first double-counts the tax for CT/CT_R,
+    # same failure mode the NO_CT_SCENARIOS hatching guards against for BASE/BASE_R, just the
+    # opposite direction. Mirrors the notebook's cell 72 split (static, CT-excl. marginal_cost
+    # for "Fuel/O&M" vs. a separately-added CO2 Tax row).
+    co2_cost_total = None
+    co2_cost_bn = None
+    if gen_emissions_df is not None:
+        ct_rate = opts.get("carbon_tax_rate_2030", 462)
+        energy_all = (
+            n.generators_t.p
+            .multiply(n.snapshot_weightings.generators, axis=0)
+            .groupby(level=0).sum()
+        )
+        common = gen_emissions_df.columns.intersection(energy_all.columns)
+        carrier_map = n.generators.loc[common, "carrier"].map(
+            lambda c: CARRIER_REMAP.get(c, c)
+        )
+        co2_cost_total = pd.Series(0.0, index=carrier_map.unique())
+        if target_y is not None and target_y in gen_emissions_df.index:
+            co2_cost_y = energy_all.loc[target_y, common] * gen_emissions_df.loc[target_y, common] * ct_rate / 1000
+            co2_cost_total = co2_cost_y.groupby(carrier_map).sum()
+        co2_cost_total = co2_cost_total[
+            (~co2_cost_total.index.isin(CARRIER_DROP)) & (co2_cost_total > 0)
+        ]
+        co2_cost_bn = co2_cost_total.sum() / 1e9
+
+        if has_carbon_tax:
+            for c in co2_cost_total.index:
+                if c in vc.index:
+                    vc[c] = max(vc[c] - co2_cost_total[c], 0.0)
+
     print(f"[cost bar] total_load={total_load/1e6:.1f} TWh, "
           f"FC={fc.sum()/1e9:.2f} bn ZAR, VC={vc.sum()/1e9:.2f} bn ZAR, "
           f"Grid={grid_fc/1e9:.2f} bn ZAR")
@@ -419,8 +464,7 @@ def plot_total_cost_bar(n, opts, ax=None, gen_emissions_df=None, total_emissions
 
     # bar x-positions: Capital, Marginal, CO2, Grid  width=0.22
     bw = 0.22
-    # x_cap, x_marg, x_co2, x_grid = 0.15, 0.42, 0.69, 0.96  # Grid bar disabled, see Bar 4 below
-    x_cap, x_marg, x_co2 = 0.15, 0.42, 0.69
+    x_cap, x_marg, x_co2, x_grid = 0.15, 0.42, 0.69, 0.96
 
     bottom_cap = 0.0
     bottom_marg = 0.0
@@ -438,66 +482,44 @@ def plot_total_cost_bar(n, opts, ax=None, gen_emissions_df=None, total_emissions
         bottom_cap  += cap
         bottom_marg += marg
 
-    # Bar 3: CO2 cost by carrier [R/MWh]
-    co2_cost_bn = None
-    if gen_emissions_df is not None:
-        ct_rate = opts.get("carbon_tax_rate_2030", 462)
-        energy_all = (
-            n.generators_t.p
-            .multiply(n.snapshot_weightings.generators, axis=0)
-            .groupby(level=0).sum()
-        )
-        common = gen_emissions_df.columns.intersection(energy_all.columns)
-        carrier_map = n.generators.loc[common, "carrier"].map(
-            lambda c: CARRIER_REMAP.get(c, c)
-        )
-        co2_cost_total = pd.Series(0.0, index=carrier_map.unique())
-        if target_y is not None and target_y in gen_emissions_df.index:
-            co2_cost_y = energy_all.loc[target_y, common] * gen_emissions_df.loc[target_y, common] * ct_rate / 1000
-            co2_cost_total = co2_cost_y.groupby(carrier_map).sum()
-        co2_by_carrier = co2_cost_total[
-            (~co2_cost_total.index.isin(CARRIER_DROP)) & (co2_cost_total > 0)
-        ] / total_load
-        co2_cost_bn = co2_by_carrier.sum() * total_load / 1e9
+    # Bar 3: CO2 cost by carrier [R/MWh] (co2_cost_total computed earlier, above, so it could
+    # be subtracted back out of `vc` before the Marginal-Costs bar was drawn)
+    if co2_cost_total is not None:
+        co2_by_carrier = co2_cost_total / total_load
         print(f"[cost bar] CO2 bar={co2_by_carrier.sum():.1f} R/MWh  "
               f"({target_y} only: {co2_cost_bn:.1f} bn ZAR)")
         bottom_co2 = 0.0
+        hatch = '///' if not has_carbon_tax else None
         for c in CARRIER_ORDER:
             if c not in co2_by_carrier.index:
                 continue
             val = co2_by_carrier[c]
             ax.bar([x_co2], [val], bottom=bottom_co2, color=tech_colors.get(c, "gray"),
-                   width=bw, zorder=-1)
+                   width=bw, zorder=-1, hatch=hatch,
+                   edgecolor='white' if hatch else None, linewidth=0.5 if hatch else 0)
             if val > 30:
                 ax.text(x_co2, bottom_co2 + 0.5 * val, nice_names.get(c, c),
                         ha="center", va="center", fontsize=7, color="white")
             bottom_co2 += val
 
-    # Bar 4: Grid capital cost — disabled, doesn't work correctly (grid cost calc unreliable)
-    # color_grid_cur = "#aec7e8"   # light blue — matches map existing
-    # color_grid_exp = "#1f77b4"   # dark blue  — matches map expanded
-    # ext = n.links[n.links.p_nom_extendable]
-    # if not ext.empty:
-    #     existing_grid_fc = (ext.capital_cost * ext.p_nom_min).sum() * 1000
-    #     expanded_grid_fc = (ext.capital_cost * (ext.p_nom_opt - ext.p_nom_min).clip(lower=0)).sum() * 1000
-    # else:
-    #     existing_grid_fc = grid_fc
-    #     expanded_grid_fc = 0.0
-    # grid_fc = existing_grid_fc + expanded_grid_fc   # update total for summary text
-    # existing_rmwh = existing_grid_fc / total_load if total_load > 0 else 0.0
-    # expanded_rmwh = expanded_grid_fc / total_load if total_load > 0 else 0.0
-    # ax.bar([x_grid], [existing_rmwh], color=color_grid_cur, width=bw, zorder=-1)
-    # ax.bar([x_grid], [expanded_rmwh], bottom=existing_rmwh, color=color_grid_exp, width=bw, zorder=-1)
-    # print(f"[cost bar] Grid existing={existing_rmwh:.1f} R/MWh, expanded={expanded_rmwh:.1f} R/MWh")
+    # Bar 4: Grid (transmission link) capital cost. `grid_fc` is computed by the same
+    # aggregate_costs()-based pipeline as every other carrier's capital cost above (just
+    # isolated by carrier=="AC line" before the drop at the top of this function) -- cross-
+    # checked against n.statistics()'s own 'Link' Capital Expenditure for 2030 and matches
+    # exactly. Only a single bar (no existing/expanded split -- that version was unreliable
+    # and is why this bar was disabled before; the plain total is not).
+    color_grid = "#1f77b4"
+    grid_rmwh = grid_fc / total_load if total_load > 0 else 0.0
+    ax.bar([x_grid], [grid_rmwh], color=color_grid, width=bw, zorder=-1)
+    if grid_rmwh > 30:
+        ax.text(x_grid, 0.5 * grid_rmwh, "Grid",
+                ha="center", va="center", fontsize=7, color="white")
+    print(f"[cost bar] Grid={grid_rmwh:.1f} R/MWh")
 
-    ct_rate = opts.get("carbon_tax_rate_2030", 462)
-    # ax.set_xticks([x_cap, x_marg, x_co2, x_grid])
-    # ax.set_xticklabels(["Capital", "Marginal", f"CO₂\nTax\n({ct_rate} R/t)", "Grid"], fontsize=7)
-    ax.set_xticks([x_cap, x_marg, x_co2])
-    ax.set_xticklabels(["Capital", "Marginal", f"CO₂\nTax\n({ct_rate} R/t)"], fontsize=7)
+    ax.set_xticks([x_cap, x_marg, x_co2, x_grid])
+    ax.set_xticklabels(["Cap.", "Mar.", "CO₂ Tax", "Grid"], fontsize=7)
     ax.set_ylabel("Avg system cost [R/MWh]")
-    # ax.set_xlim([0, 1.15])
-    ax.set_xlim([0, 0.9])
+    ax.set_xlim([0, 1.15])
     ax.set_title("System Cost", fontdict=dict(fontsize="medium"))
     ax.grid(True, axis="y", color="k", linestyle="dotted")
 
@@ -505,23 +527,34 @@ def plot_total_cost_bar(n, opts, ax=None, gen_emissions_df=None, total_emissions
     fc_total = sum(fc.get(c, 0.0) for c in carriers)
     vc_total = sum(vc.get(c, 0.0) for c in carriers)
     co2_total = (co2_cost_bn * 1e9) if co2_cost_bn is not None else 0.0
-    # total_all = fc_total + vc_total + grid_fc + co2_total  # Grid bar disabled
-    total_all = fc_total + vc_total + co2_total
-    em_str = f"{total_emissions:.1f} MtCO₂/a" if total_emissions is not None else "n/a"
-    ct_str = f"{co2_cost_bn:.0f} bn ZAR/a" if co2_cost_bn is not None else "n/a"
-    summary = "\n".join([
-        f"Total Emissions:  {em_str}",
-        f"",
-        f"Capital Costs:    {fc_total/1e9:.0f} bn ZAR/a",
-        f"Marginal Costs:   {vc_total/1e9:.0f} bn ZAR/a",
-        f"Carbon Tax:       {ct_str}",
-        f"Total Costs:      {total_all/1e9:.0f} bn ZAR/a",
-    ])
+    # Hypothetical CO2 tax (NO_CT_SCENARIOS) isn't actually paid in the model -- keep it out of
+    # "Total Costs" so this figure doesn't drift from the notebook's own total-cost accounting.
+    total_all = fc_total + vc_total + grid_fc + (co2_total if has_carbon_tax else 0.0)
+    em_num = f"{total_emissions:.1f}" if total_emissions is not None else "n/a"
+    ct_num = "n/a" if co2_cost_bn is None else f"{co2_cost_bn:.0f}"
+    # (label, number, unit) -- number right-justified in its own column (so hundreds/tens/ones
+    # stack), label right-justified so the colons line up, unit left as-is after a single space
+    rows = [
+        ("Total Emissions", em_num, "MtCO₂/a"),
+        ("", None, None),
+        ("Capital Costs", f"{fc_total/1e9:.0f}", "bn ZAR/a"),
+        ("Marginal Costs", f"{vc_total/1e9:.0f}", "bn ZAR/a"),
+        ("Carbon Tax", ct_num, "bn ZAR/a"),
+        ("Grid Costs", f"{grid_fc/1e9:.0f}", "bn ZAR/a"),
+        ("Total Costs", f"{total_all/1e9:.0f}", "bn ZAR/a"),
+    ]
+    label_w = max(len(lbl) for lbl, _, _ in rows)
+    num_w = max(len(num) for _, num, _ in rows if num is not None)
+    # monospace font so this right-label/right-number layout actually lines up
+    summary = "\n".join(
+        f"{lbl + ':':>{label_w + 1}} {num:>{num_w}} {unit}" if lbl else ""
+        for lbl, num, unit in rows
+    )
     ax.text(
-        0.0, -0.30,
+        -0.15, -0.30,
         summary,
         transform=ax.transAxes, ha="left", va="top", fontsize=7,
-        linespacing=1.6,
+        linespacing=1.6, family="monospace",
     )
 
 
@@ -960,7 +993,8 @@ if __name__ == "__main__":
     plot_total_energy_pie(n, config["plotting"], ax=ax1)
 
     ax2 = fig.add_axes([-0.115, 0.15, 0.22, 0.30])
-    plot_total_cost_bar(n, config["plotting"], ax=ax2, gen_emissions_df=gen_em, total_emissions=co2_2030)
+    plot_total_cost_bar(n, config["plotting"], ax=ax2, gen_emissions_df=gen_em, total_emissions=co2_2030,
+                         scenario=snakemake.wildcards.scenario)
 
     fig.savefig(snakemake.output.ext, transparent=True, bbox_inches='tight')
 
