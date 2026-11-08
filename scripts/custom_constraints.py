@@ -1,4 +1,5 @@
 import logging
+import re
 import pandas as pd
 import pypsa
 from pypsa.descriptors import get_switchable_as_dense as get_as_dense, expand_series, get_activity_mask
@@ -355,7 +356,15 @@ def add_ct_reinvestment_constraint(n, sns, SCENARIO_SETUP, snakemake):
 
     Reads 2030 emissions from the solved reference scenario (e.g. P0_BASE for
     P0_BASE_R), calculates CT revenues at the official SA 2030 headline rate
-    (462 R/tCO2), and enforces a minimum annualised RE investment >= those revenues.
+    (462 R/tCO2), and enforces a minimum annualised RE investment >=
+    base RE investment + reinvest_fraction * those revenues.
+
+    reinvest_fraction is read from SCENARIO_SETUP["reinvest_fraction"] (xlsx
+    column in scenarios_to_run.xlsx); defaults to 1.0 (full reinvestment,
+    e.g. P0_CT_R) if the column is missing or blank for this scenario. Set
+    to 0.5 for a 50/50 scenario (e.g. P0_CT_R50), where the remaining half
+    of CT revenue is assumed returned to households as a lump-sum transfer
+    in the household microsimulation, not inside PyPSA.
 
     Must be called after scale_costs(n, 1e3) — capital_cost in n is already
     divided by 1e3, so ct_revenues is scaled by the same factor.
@@ -363,9 +372,13 @@ def add_ct_reinvestment_constraint(n, sns, SCENARIO_SETUP, snakemake):
     reinvest_carriers = ['wind', 'wind_low', 'solar_pv', 'solar_pv_low']
     ct_rate = 462  # R/tCO2 — official SA 2030 headline rate
 
-    # Step 1: paths to reference scenario outputs (remove _R suffix)
-    # SCENARIO_SETUP is a pandas Series — scenario name is .name, not a key
-    base_scenario  = SCENARIO_SETUP.name.replace("_R", "")
+    # Step 1: paths to reference scenario outputs (strip trailing "_R" or
+    # "_R<digits>" suffix, e.g. "_R" or "_R50", not just any "_R" substring —
+    # SCENARIO_SETUP is a pandas Series, so the scenario name is .name, not a key)
+    base_scenario  = re.sub(r"_R\d*$", "", SCENARIO_SETUP.name)
+    reinvest_fraction = SCENARIO_SETUP.get("reinvest_fraction", 1.0)
+    if pd.isna(reinvest_fraction):
+        reinvest_fraction = 1.0
     working_folder = snakemake.config["scenarios"]["working_folder"]
     options        = snakemake.wildcards.options
     base_net_path  = os.path.join(
@@ -395,11 +408,12 @@ def add_ct_reinvestment_constraint(n, sns, SCENARIO_SETUP, snakemake):
     emissions_kg = (gen_p_2030[common_gens] * ef_2030).sum()      # kgCO2
     emissions_t  = emissions_kg / 1000                             # tCO2
 
-    ct_revenues  = ct_rate * emissions_t                           # R
+    ct_revenues  = ct_rate * emissions_t * reinvest_fraction        # R
 
     logger.info(
         f"CT reinvestment [{SCENARIO_SETUP.name}]: "
-        f"{emissions_t/1e6:.2f} MtCO2 × {ct_rate} R/t = {ct_revenues/1e9:.2f} bn ZAR"
+        f"{emissions_t/1e6:.2f} MtCO2 × {ct_rate} R/t × {reinvest_fraction:.0%} "
+        f"= {ct_revenues/1e9:.2f} bn ZAR reinvested"
     )
 
     # Step 3.5: baseline RE investment from reference scenario (already in scaled kZAR/MW,
