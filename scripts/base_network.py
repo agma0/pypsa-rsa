@@ -151,7 +151,6 @@ def add_components_to_network(n, buses, lines, line_config):
             "Link",
             lines.index,
             p_nom = lines["St_Clair_limit_n1"],
-            p_nom_min = lines["St_Clair_limit_n1"] if expandable else 0,
             bus0 = lines["bus0"],
             bus1 = lines["bus1"],
             length = lines["length"],
@@ -160,9 +159,34 @@ def add_components_to_network(n, buses, lines, line_config):
             p_min_pu = 0, # single direction 2 links represent 1 line
             lifetime = 100,
             build_year = n.investment_periods[0]-1,
-            p_nom_extendable = expandable,
+            p_nom_extendable = False,
         )
-        
+        if expandable:
+            add_expansion_links(n, lines, line_config)
+
+def add_expansion_links(n, lines, line_config):
+    # The existing + TDP grid above stays fixed: its p_nom is the end-state capacity and
+    # p_max_pu phases the planned lines in, so it cannot double as the expansion variable.
+    # New capacity gets its own link per corridor direction and build period. The first
+    # period is the present-day system and gets no expansion option.
+    periods = list(n.investment_periods)
+    build_periods = periods[1:] if len(periods) > 1 else periods
+    for y in build_periods:
+        n.madd(
+            "Link",
+            lines.index + f"-exp-{y}",
+            p_nom = 0,
+            bus0 = lines["bus0"].values,
+            bus1 = lines["bus1"].values,
+            length = lines["length"].values,
+            efficiency = (1-line_config["losses"]*lines["length"]/1000).values,
+            p_min_pu = 0,
+            lifetime = line_config["hvac_overhead"]["lifetime"],
+            build_year = y,
+            p_nom_extendable = True,
+        )
+
+
 def get_years():
     years = SCENARIO_SETUP.loc["simulation_years"]
     if not isinstance(years, int):

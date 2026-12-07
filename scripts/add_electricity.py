@@ -239,7 +239,7 @@ def load_costs(model_file, cost_scenario, config, elec_config, config_years):
 
 
 def update_transmission_costs(n, costs=None):
-    """Set capital_cost on extendable links (existing corridors, no new build).
+    """Set capital_cost on the expansion links of existing corridors.
 
     Uses HVAC overhead parameters from config.yaml lines.hvac_overhead.
     If a costs dict is passed (old pypsa-za format, keyed by year), uses that instead —
@@ -249,7 +249,6 @@ def update_transmission_costs(n, costs=None):
     if ext_links.empty:
         return
     line_config = snakemake.config["lines"]
-    length_factor = line_config.get("length_factor", 1.25)
     if costs is not None:
         y = n.investment_periods[0] if len(n.investment_periods) > 0 else list(costs.keys())[0]
         capital_cost_per_mw_km = costs[y].at["HVAC overhead", "capital_cost"]
@@ -259,12 +258,15 @@ def update_transmission_costs(n, costs=None):
         n_yrs = int(hvac["lifetime"])
         CRF = r / (1 - 1 / (1 + r) ** n_yrs)
         capital_cost_per_mw_km = hvac["investment"] * (CRF + hvac["fom_rate"])
+    # A corridor is two one-way links whose expansion is tied together in
+    # couple_link_expansion, so each direction carries half the line cost.
+    # Link length already includes lines.length_factor (build_topology).
     n.links.loc[ext_links, "capital_cost"] = (
-        n.links.loc[ext_links, "length"] * length_factor * capital_cost_per_mw_km
+        0.5 * n.links.loc[ext_links, "length"] * capital_cost_per_mw_km
     )
     logging.info(
-        f"Transmission capital cost: {capital_cost_per_mw_km:.1f} ZAR/MW/km "
-        f"x length x length_factor={length_factor}"
+        f"Transmission capital cost: {capital_cost_per_mw_km:.1f} ZAR/MW/km x length, "
+        "split over the two directions of a corridor"
     )
 
 

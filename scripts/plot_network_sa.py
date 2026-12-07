@@ -362,7 +362,8 @@ def plot_total_energy_pie(n, opts, ax=None):
 # bar segment is a hypothetical illustrative cost (what this dispatch WOULD cost if taxed at the
 # headline rate), not a cost actually paid in the model -- same convention as the notebook's
 # p0_06_cost_breakdown.png (cell 72): hatch it and exclude it from "Total Costs".
-NO_CT_SCENARIOS = {'P0_BASE', 'P0_BASE_R'}
+NO_CT_SCENARIOS = {'P0_BASE', 'P0_BASE_R', 'P0_BASE_R50', 'P0_BASE_NOEDC',
+                   'CT0G_BASE', 'CT0G_BASE_R', 'CT0G_BASE_R50', 'CT0G_BASE_NOEDC'}
 
 
 def plot_total_cost_bar(n, opts, ax=None, gen_emissions_df=None, total_emissions=None, scenario=None):

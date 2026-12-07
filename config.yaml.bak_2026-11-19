@@ -1,0 +1,335 @@
+# Use of this code assumes you have accepted the license agreements under the license folder
+version: 0.1
+
+######################## SETUP INSTRUCTIONS ####################################
+
+# 1. First download all relevant data as outlined in the readme file
+# 2. Set the path under the gis section to the location of the GIS data
+# 3. Under the scenarios folder you can specify a project folder
+# 4. You need to specify the solver to be used. Capacity expansion modelling with multiple periods 
+#    typically requires a commercial solver like Gurobi, CPLEX or XPRESS.
+# 5. Dispatch modelling and smaller problems can use an open-source solver such as CBC or HIGHS.
+######################## CONFIGURATION FILE ####################################
+
+
+logging:
+  level: INFO
+  format: "%(levelname)s:%(name)s:%(message)s"
+
+random_seed: 174
+
+scenarios:
+  input_folder: scenarios
+  working_folder: Coal_Flexibilisation #kept only on local machine
+  setup: "scenarios_to_run.xlsx"
+
+data_paths:
+  cutout: 
+  bundle: "data"
+
+gis:
+  # definition of the Coordinate Reference Systems
+  crs:
+    geo_crs: EPSG:4326  # general geographic projection, not used for metric measures. 
+    distance_crs: EPSG:2049 # projection for distance measurements only
+    area_crs: ESRI:54009  # projection for area measurements only. 
+
+# Specification of relevent years for the model
+years: 
+  build_start_year: 2025 # used for build limits when starting year in the future e.g. starting in 2030
+  reference_load_year: 2017  # should be a single year at present, could be extended in the future
+  reference_weather_years: 
+    # reference years from actual Eskom data published at https://www.eskom.co.za/dataportal/ 
+    # can be single or multiple years if multiple years are specified these are applied 
+    # sequencially to the simulation years
+    solar_csp: [2021] 
+    bioenergy: [2021]
+    hydro: [2021]
+    hydro_import: [2021]
+
+electricity:
+  random_seed: 174
+  load_disaggregation: "GVA_2016" # used to split the demand across supply regions in absence of Eskom data 
+  voll: false
+  elastic: false
+  elastic_pwl: false # piecewise-linear
+  inelastic: false
+  voll_share: false # share of VoLL in demand
+  
+  renewable_generators:
+    apply_grouping: false # if false individual existing plants are specified as separate generators
+    resource_profiles:
+      datasets:
+        wind: "wasa"
+        wind_offshore: "era5"
+        solar_pv: "sarah"
+        solar_pv_rooftop: "sarah"
+        bioenergy: "eskom"
+        hydro: "eskom"
+        hydro_import: "eskom"
+      single_node_profiles:
+        wind: [10, ["Eastern Cape", "Northern Cape", "Western Cape"], [1,1,1]]
+        wind_low: [10, ["Mpumalanga", "Free State", "North West", "KwaZulu Natal"], [0.5, 0.1, 0.2, 0.2]] 
+        wind_offshore: [1, ["RSA"],[1]]  
+        solar_pv: [10, ["Northern Cape", "Hydra Central"], [1,1]]
+        solar_pv_rooftop: [1, ["RSA"],[1]]  
+        solar_pv_low: [10, ["Mpumalanga", "Free State", "Limpopo", "North West"], [1, 1, 1, 1]] 
+
+    # stop gap implementation until degradation added into the model for wind and solar PV. 
+    degradation_adj_capacity_factor: # adjust avg plant capacity factor down by given % to account for degradation over lifetime in present value terms at 8.2% discount rate    
+      wind: 0.01 #i.e. 1% reduction in capacity factor over lifetime
+      wind_low: 0.01
+      wind_offshore: 0.01
+      solar_pv: 0.03
+      solar_pv_low: 0.03
+      solar_pv_rooftop: 0.03
+
+  conventional_generators: # e.g coal, nuclear, gas, diesel, hydro, biomass
+    apply_grouping: False # if false individual plants are specified as generators - feature still in development use with caution
+    share_partial_outages: 
+      coal: 0.5
+    endogenous_decomssioning_start_year: 2030
+    
+    implement_availability: True # exogenous specification of maximum 
+    # CCGT are modelled as an OCGT + an Aux STG 
+    ccgt_st_to_gt_ratio: 0.427 # ratio of gas turbines output to steam turbines in CCGT plants 2x540MW OCGT for 1x461MW steam turbine
+    # See excel sheet aux_stg_feed for allowable carriers to supply heat to the STG
+    linearised_unit_committment: ["coal"] # False #["coal"] # or False
+  storage:
+    apply_grouping: false # if false indivudal plants are specified
+
+  extendable_parameters:
+    defaults:
+      #discount_rate: 0.082 now links to global discount rate set in secnarios worksheet
+      carrier_emissions: 0
+      max_hours: 0
+      FOM: 0
+      VOM: 0
+      heat_rate: 0
+      efficiency: 1
+      fuel: 0
+      overnight_capex: 0
+      total_vs_overnight_capex_ratio: 1
+      lifetime: 20
+      min_stable_level: 0
+      ramp_limit_up: .nan
+      ramp_limit_down: .nan
+      ramp_limit_start_up: 1
+      ramp_limit_shut_down: 1
+      min_up_time: 0
+      min_down_time: 0
+      start_up_cost: 0
+      shut_down_cost: 0
+      committable: False
+      build_phase_in: overnight
+
+    smooth_build:
+      start_year: 2031
+      smooth_years: range(2030, 2061, 5)
+      forced_build: 0.8
+      carriers: ["wind", "wind_low", "solar_pv", "solar_pv_low"]
+
+
+  adjust_by_p_max_pu: #adjusts ramp limit and p_min_pu by outages representated by p_max_pu
+    coal: [ramp_limit_up, ramp_limit_down]
+    nuclear: [ramp_limit_up, ramp_limit_down] 
+
+  clean_pu_profiles: true # if true, if p_max_pu is less than p_min_pu in any hour it is set to p_min_pu  
+  min_ramp_limit_threshold: 0.05
+
+  operating_reserve_carriers: ["coal", "nuclear", "ocgt_diesel", "ocgt_avf", "ocgt_gas", "ocgt_gas_h2_40","ocgt_gas_h2_45","ocgt_gas_h2_50","ocgt_gas_h2_55","ocgt_gas_h2_60", "ccgt_steam", "biomass", "hydro"] # all storage is assumed by default
+  
+  extendable_committable_carriers_for_dispatch:
+    extended: [coal, nuclear, ccgt_steam]
+
+  allow_over_generation: True
+
+  # AM added: maps each min/max_total_installed carrier to the existing (non-extendable)
+  # model carriers that count toward that constraint's baseline.
+  # Used in prepare_and_solve_network.py to subtract existing capacity from cumulative IRP targets.
+  existing_capacity_carriers:
+    wind:         [wind, wind_low]
+    solar_pv_low: [solar_pv, solar_pv_low]
+    ocgt_gas:     [ocgt_diesel, ocgt_gas, ocgt_avf]
+    battery_4h:   [battery_4h]
+    phs:          [phs]
+lines:
+  threshold: 220 # only voltages >=220kV are considered in network capacity calculations
+  v_nom: 400. #changed from 380kV from PyPSA-EUR to 400kV for South Africa
+  type: 
+    400: "Al/St 240/40 4-bundle 380.0" # proxy line properties from pypsa defaults
+  s_rating:  thermal # thermal, SIL, StClair
+  thermal:
+    220: 492  #(MW) "Al/St 240/40 2-bundle 220.0" -> np.sqrt(3)*220*1.29
+    275: 921  #(MW) "Al/St 240/40 3-bundle 300.0" -> np.sqrt(3)*275*1.935
+    400: 1788 #(MW) "Al/St 240/40 4-bundle 380.0" -> np.sqrt(3)*400*2.58
+    765: 5512 #(MW) "Al/St 560/50 4-bundle 750.0" -> np.sqrt(3)*765*4.16
+  SIL: # surge impedance loading
+    220: 122  #(MW) 
+    275: 245  #(MW) 
+    400: 602  #(MW) 
+    765: 2280 #(MW) 
+  s_max_pu: 0.7 # n-1 approximation
+  n1_approx_single_lines: 0.7 # in cases where there is a single line between 2 region derate by 30%
+  s_nom_max: .inf
+  length_factor: 1.25
+  no_build_year: 2050 # or set as "drop" to remove lines
+  losses: 0.06 #per 1000km AC line - requires to links per line unless set to 0 then bi-directional lossless link
+  hvac_overhead:        # costs for transmission expansion (existing corridors only)
+    investment: 6000    # ZAR/MW/km overnight investment
+    lifetime: 40        # years
+    fom_rate: 0.02      # fraction of investment cost per year
+  dc_type: "DC_custom_linetype"
+
+links:
+  p_max_pu: 1.0
+  p_nom_max: .inf
+  under_construction: "zero" # "zero": set capacity to zero, "remove": remove, "keep": with full capacity
+  length_factor: 1.25
+
+costs:
+  #discount_rate: 0.082
+  year: 2030
+  USD_to_ZAR: 18.24
+  EUR_to_ZAR: 17.83
+
+  load_shedding: true
+  COUE: 100000 #R100/kWh Cost Of Unserved Energy
+
+  emission_prices: # only used with the option Ep (emission prices)
+    # Externality costs from Integrated Energy Plan by the ZA DOE
+    co2: 0.27e+3
+    sox: 7.6e+3
+    nox: 4.5e+3
+    hg: 41484.e-6 # is also part of the excel sheet
+    particulate: 11.3e+3
+  noisy_costs: True
+
+tsam_clustering:
+  nprocesses: 1
+  solver: "cbc" #need to use open source solver here due to parallel processing of years
+ 
+solver:
+  options:
+    clip_p_max_pu: 1.e-2
+  copt:
+    name: copt
+    LpMethod: 2
+    Crossover: 0 
+    #Threads: 10
+    BarIterLimit: 50000
+    #FeasTol: 1e-4
+    #DualTol: 1e-4
+    #BarPrimalTol: 1e-6
+    #BarDualTol: 1e-6
+    #BarGapTol: 1e-6
+    #RelGap: 1
+    #AbsGap: 1e5
+    BarHomogeneous: 0
+    #MatrixTol: 1e-7
+    keep_files: True
+
+
+  mindopt:
+    name: mindopt
+    Method: 2
+    SolutionTarget: 1
+    NumThreads: 10
+    IPM/PrimalTolerance: 1e-6
+    IPM/DualTolerance: 1e-6
+    IPM/GapTolerance: 1e-6
+    IPM/MaxIterations: 50000
+    SPX/MaxIterations: 50000
+
+  highs:
+    name: highs
+    solver: ipm
+    run_crossover: on
+    ipm_optimality_tolerance: 1e-5
+
+  gurobi:
+    name: gurobi
+    Method: 2
+    BarConvTol: 1.e-5
+    Crossover: 0
+    AggFill: 0
+    PreDual: 0
+    GURO_PAR_BARDENSETHRESH: 200
+    Threads: 32
+
+plotting:
+  carbon_tax_rate_2030: 462  # R/tCO2 — used for CO2 cost bar in plots
+  map:
+    figsize: [7, 6]
+    boundaries: [14, 34, -35, -22]  # [lon_min, lon_max, lat_min, lat_max]
+    p_nom:
+      linewidth_factor: 2000.0
+      bus_size_factor: 80000.0
+  tech_colors:
+    coal: '#333333'
+    nuclear: '#cc0000'
+    solar_pv: '#ffde08'
+    solar_pv_low: '#f4c430'
+    solar_pv_rooftop: '#ffd700'
+    solar_csp: '#ff8000'
+    wind: '#235ebc'
+    wind_low: '#3a7bbf'
+    ocgt: '#bbbbbb'       # grouped: all OCGT variants
+    ocgt_gas: '#bbbbbb'
+    ocgt_gas_h2_40: '#c84848'
+    ocgt_gas_h2_45: '#be4040'
+    ocgt_gas_h2_50: '#b43838'
+    ocgt_gas_h2_55: '#aa3030'
+    ocgt_gas_h2_60: '#a02828'
+    ocgt_diesel: '#c8a000'
+    ocgt_blend: '#b09000'
+    ccgt_steam: '#999999'
+    phs: '#298c81'
+    battery: '#ace37f'    # grouped: all battery variants
+    battery_1h: '#ace37f'
+    battery_4h: '#7ac677'
+    battery_8h: '#5aab66'
+    hydro: '#9055aa'
+    hydro+PHS: '#9055aa'
+    biomass_MSW: '#166a57'
+    biomass_biogas: '#11684f'
+    biomass_forestry: '#0c6647'
+    biomass_landfill_gas: '#076440'
+    load shedding: '#ff0000'
+    load_shedding: '#ff0000'
+    AC line: '#6c9459'
+    AC-AC: '#6c9459'
+    gas: '#bbbbbb'
+    bioenergy: '#166a57'
+    hydro_import: '#9055aa'
+    rmippp: '#a0522d'
+    sasol_coal: '#3d3d3d'
+    sasol_gas: '#c06000'
+  vre_techs: ['wind', 'solar_pv', 'solar_csp']
+  conv_techs: ['coal', 'nuclear', 'ccgt_steam', 'ocgt']
+  storage_techs: ['phs', 'battery']
+  nice_names:
+    coal: Coal
+    nuclear: Nuclear
+    solar_pv: PV
+    solar_pv_low: "PV (low)"
+    solar_pv_rooftop: "PV (rooftop)"
+    solar_csp: CSP
+    wind: Wind
+    wind_low: "Wind (low)"
+    ocgt: "OCGT"
+    ocgt_gas: "OCGT"
+    ccgt_steam: "CCGT"
+    ocgt_diesel: Diesel
+    ocgt_blend: "Blend OCGT"
+    phs: PHS
+    battery: Battery
+    battery_1h: "Battery 1h"
+    battery_4h: "Battery 4h"
+    battery_8h: "Battery 8h"
+    hydro: Hydro
+    bioenergy: Biomass
+    rmippp: RMIPPP
+    sasol_coal: "Sasol Coal"
+    sasol_gas: "Sasol Gas"
+    AC line: Transmission

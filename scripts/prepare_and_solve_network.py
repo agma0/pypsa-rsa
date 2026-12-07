@@ -458,10 +458,25 @@ def set_operating_reserves(n, sns, SCENARIO_SETUP):
 
     return
 
+def couple_link_expansion(n):
+    # One physical line serves both directions: forward and reverse expansion
+    # links of a corridor and build period must have the same capacity.
+    ext = n.links[n.links.p_nom_extendable]
+    if ext.empty:
+        return
+    p_nom = n.model.variables["Link-p_nom"]
+    for fwd, row in ext.iterrows():
+        rev = ext.index[(ext.bus0 == row.bus1) & (ext.bus1 == row.bus0) & (ext.build_year == row.build_year)]
+        if len(rev) != 1:
+            raise ValueError(f"Expansion link {fwd} has {len(rev)} reverse links, expected 1")
+        if fwd < rev[0]:
+            n.model.add_constraints(p_nom.loc[fwd] - p_nom.loc[rev[0]] == 0, name=f"link_expansion_coupling-{fwd}")
+
 def solve_network(n, sns, full_outages_pu_max):
 
-    n.optimize.create_model(snapshots = sns, multi_investment_periods = n.multi_invest, linearized_unit_commitment = True)    
+    n.optimize.create_model(snapshots = sns, multi_investment_periods = n.multi_invest, linearized_unit_commitment = True)
 
+    couple_link_expansion(n)
     set_operational_limits(n, sns, SCENARIO_SETUP, snakemake)
     ccgt_steam_constraints(n, sns, SCENARIO_SETUP, snakemake)
     #set_operating_reserves(n, sns, SCENARIO_SETUP)
