@@ -650,11 +650,29 @@ def generate_fixed_wind_solar_profiles(n, gens, snapshots, carriers, pu_profiles
         #pu = pu[pu.index.year.isin(ref_years[base_carrier])]
         mapping = gens.loc[(gens["model_key"] != np.nan) & (gens["carrier"] == carrier),"model_key"]
         mapping = pd.Series(mapping.index,index=mapping.values)
-        pu = pu[mapping.index]
-        pu.columns = mapping[pu.columns].values
+        # AM added 2026-12-13: a fixed plant without its own profile in the profile file gets the regional profile
+        # of new plants (10-region dataset, resource area of the scenario). Its model_key must then be the name of
+        # a supply region, optionally followed by "#" and a tag, e.g. "Western Cape#2027".
+        no_profile = [k for k in mapping.index if k not in pu.columns]
+        own_profile = mapping.drop(no_profile)
+        pu = pu[own_profile.index]
+        pu.columns = own_profile[pu.columns].values
         pu = extend_reference_data(n, pu, snapshots) * (1-config["degradation_adj_capacity_factor"][carrier])
         pu_profiles.loc["max", pu.columns] = pu.values
         pu_profiles.loc["min", pu.columns] = 0.98*pu.values # Existing REIPPP take or pay constraint (100% can cause instabilitites)
+        if no_profile:
+            regional = xr.open_dataarray(snakemake.input.renewable_profiles, group=f"{base_carrier}_10_{config['resource_profiles']['datasets'][base_carrier]}")
+            regional.load()
+            regional.close()
+            for k in no_profile:
+                region = str(k).split("#")[0]
+                if region not in regional.bus.values:
+                    raise KeyError(f"Fixed {carrier} plant with model_key '{k}': no own profile in the profile file and '{region}' is not a supply region.")
+                pu_reg = remove_leap_day(regional.sel(bus=region, intra_region=SCENARIO_SETUP["resource_area"]).to_pandas())
+                pu_reg = extend_reference_data(n, pu_reg, snapshots).values * (1-config["degradation_adj_capacity_factor"][carrier])
+                pu_profiles.loc["max", mapping[k]] = pu_reg
+                pu_profiles.loc["min", mapping[k]] = 0.98*pu_reg
+                logger.info(f"Fixed {carrier} plant {mapping[k]}: regional profile of {region} ({SCENARIO_SETUP['resource_area']}) used.")
 
     return pu_profiles
 

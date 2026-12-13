@@ -38,3 +38,8 @@ scripts/private/*
 
 
 
+
+# local backups, archived runs and solver log (added 2026-12-09)
+results_archive/
+*.bak_*
+gurobi.log

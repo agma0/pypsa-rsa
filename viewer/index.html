@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PyPSA-RSA run viewer</title>
+<script src="plotly.min.js"></script>
+<style>
+  :root { --ink:#1a1a1a; --mute:#666; --line:#d5d8dc; --bg:#f6f4f1; --red:#c0392b; --built:#c9741a; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:10px 14px 30px; font:13px/1.35 Arial, "Liberation Sans", sans-serif; color:var(--ink); background:#fff; }
+  h1 { font-size:17px; margin:0; }
+  .sub { color:var(--mute); margin:1px 0 8px; }
+  .controls { display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap; }
+  .controls label { display:flex; flex-direction:column; font-size:11px; color:var(--mute); gap:2px; }
+  select, button { font:inherit; padding:3px 6px; border:1px solid #999; border-radius:3px; background:#fff; color:var(--ink); }
+  button { cursor:pointer; } button:disabled { color:#bbb; border-color:#ddd; cursor:default; }
+  #run { width:min(560px, 60vw); }
+  #info { background:var(--bg); padding:7px 10px; margin:8px 0 10px; font-size:12px; }
+  #info b { font-weight:bold; } #info .sep { color:#aaa; padding:0 5px; }
+  #info details { margin-top:4px; } #info summary { cursor:pointer; color:var(--mute); }
+  #settings { display:grid; grid-template-columns:repeat(auto-fill, minmax(270px, 1fr)); gap:1px 16px; margin-top:4px; font-size:11px; }
+  #settings span { color:var(--mute); }
+  .main { display:grid; grid-template-columns:minmax(300px, 25%) 1fr; gap:14px; }
+  .panel-title { font-size:12px; margin-bottom:2px; } .panel-title b { margin-right:6px; }
+  .toggle button { border-radius:0; padding:2px 8px; font-size:11px; margin-left:-1px; }
+  .toggle button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  #map { width:100%; height:auto; display:block; }
+  #map .region { fill:#f1eeea; stroke:#c9c5bf; stroke-width:1; cursor:pointer; }
+  #map .region.sel { fill:#e4ded5; stroke:#8a857d; }
+  #map text { font-size:10px; fill:var(--ink); paint-order:stroke; stroke:#fff; stroke-width:3px; stroke-linejoin:round; pointer-events:none; }
+  #map .bus { cursor:pointer; }
+  #map .cor { cursor:pointer; stroke:transparent; stroke-width:13; pointer-events:stroke; } #map .cor:hover { stroke:rgba(0,0,0,.12); }
+  #maplegend { font-size:11px; margin-top:4px; } #maplegend .chip { white-space:nowrap; margin-right:9px; display:inline-block; }
+  #plants { border-collapse:collapse; margin:6px 0 3px; font-size:11px; width:100%; }
+  #plants th { text-align:right; font-weight:bold; border-bottom:1px solid #999; padding:1px 4px; } #plants th:first-child, #plants td:first-child { text-align:left; }
+  #plants td { text-align:right; padding:0 4px; font-variant-numeric:tabular-nums; white-space:nowrap; } #plants .sum td { border-top:1px solid #999; font-weight:bold; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:3px; vertical-align:-1px; }
+  #dispatch { width:100%; height:440px; }
+  #hourbox { font-size:11.5px; min-height:150px; padding:5px 9px; background:var(--bg); }
+  #hourbox .when { margin-bottom:4px; min-height:15px; }
+  #hourbox .cats { display:flex; flex-wrap:wrap; gap:6px 30px; align-items:flex-start; }
+  #hourbox .ch { font-size:10px; font-weight:bold; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; margin-bottom:1px; }
+  #hourbox .es.two { column-count:2; column-gap:22px; }
+  #hourbox .e { white-space:nowrap; cursor:pointer; break-inside:avoid; }
+  #hourbox div.e { display:flex; justify-content:space-between; } #hourbox .e:hover { background:#e9e5df; }
+  #hourbox .e.off { color:#aaa; text-decoration:line-through; } #hourbox .e.off .dot, #hourbox .e.off .ln { opacity:.3; }
+  #hourbox .e b { display:inline-block; width:52px; text-align:right; margin-left:4px; font-variant-numeric:tabular-nums; }
+  #hourbox .sto { border-collapse:collapse; font-size:11.5px; } #hourbox .sto th { font-weight:normal; color:var(--mute); text-align:left; padding:0 10px 0 0; font-size:10.5px; }
+  #hourbox .sto td { padding:0 12px 0 0; white-space:nowrap; } #hourbox .sto td.e b { margin-left:2px; width:58px; }
+  .ln { display:inline-block; width:12px; height:3px; margin-right:3px; vertical-align:middle; }
+  .bars { display:grid; grid-template-columns:repeat(5, 1fr); gap:6px; margin-top:6px; }
+  .bars > div { height:250px; min-width:0; }
+  .bars.row2 { grid-template-columns:1fr 1fr 1fr 1fr 1.7fr; margin-top:14px; } .bars.row2 > div { height:300px; }
+  #status { margin:8px 0; padding:8px 10px; background:#fff6dd; border:1px solid #e6cf8a; display:none; }
+  #status.err { background:#fde8e6; border-color:#e0a59e; } #status pre { white-space:pre-wrap; font-size:11px; margin:6px 0 0; }
+  #notes { margin-top:14px; font-size:12px; color:#333; } #notes summary { cursor:pointer; } #notes li { margin:2px 0; }
+  .hint { color:var(--mute); font-size:11px; }
+  #tip { position:fixed; display:none; z-index:10; background:#fff; border:1px solid #999; box-shadow:0 2px 6px rgba(0,0,0,.2); padding:6px 9px; font-size:11.5px; pointer-events:none; white-space:nowrap; }
+  #tip .row { display:flex; justify-content:space-between; gap:16px; } #tip .tot { font-weight:bold; border-bottom:1px solid #ccc; margin-bottom:3px; padding-bottom:2px; }
+  #tip .note { color:var(--mute); margin-top:3px; border-top:1px solid #ccc; padding-top:2px; }
+  @media (max-width:1100px) { .main { grid-template-columns:1fr; } .bars, .bars.row2 { grid-template-columns:repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<h1>PyPSA-RSA run viewer</h1>
+<div class="sub" id="sub">loading run list ...</div>
+
+<div class="controls">
+  <label>Run <select id="run"></select></label>
+  <label>Year <select id="year"></select></label>
+  <label>Bus <select id="bus"></select></label>
+  <label>Period <select id="period"></select></label>
+  <span><button id="prev" title="previous month">&lt;</button> <button id="next" title="next month">&gt;</button> <button id="reset">Reset zoom</button></span>
+</div>
+
+<div id="status"></div>
+<div id="info"></div>
+
+<div class="main">
+  <div>
+    <div class="panel-title"><b>Grid map</b><span id="maptitle"></span>
+      <span class="toggle"><button id="modeCap" class="on">Capacity</button><button id="modeEn">Energy</button></span></div>
+    <svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div id="maplegend"></div>
+  </div>
+  <div>
+    <div class="panel-title"><b id="disptitle"></b> <span class="hint">drag in the chart to zoom, "Reset zoom" or double-click to go back</span></div>
+    <div id="dispatch"></div>
+    <div id="hourbox"></div>
+  </div>
+</div>
+
+<div class="bars">
+  <div id="barCap"></div><div id="barNew"></div><div id="barEn"></div><div id="barCo2"></div><div id="barCost"></div>
+</div>
+<div class="bars row2">
+  <div id="barCurt"></div><div id="barSto"></div><div id="barCoal"></div><div id="barTax"></div><div id="barGrid"></div>
+</div>
+
+<div id="tip"></div>
+<details id="notes"><summary>Methods and notes</summary><ul>
+  <li><b>Installed capacity</b>: plant in service in the year (build year &le; year &lt; build year + lifetime); existing coal less the share retired by the schedule or by the model. In the map, pale = built by the model.</li>
+  <li><b>Table below the map</b>: for the selected bus and year. Plants = entries of the model with at least 1 MW in service; TWh = generation, for storage discharge.</li>
+  <li><b>New capacity</b>: capacity the model builds in that period.</li>
+  <li><b>Energy</b>: generation of the year by technology (storage discharge not counted); red line = demand.</li>
+  <li><b>CO2</b>: generation &times; emission factor of each plant (outputs/generator_emissions.csv).</li>
+  <li><b>Cost</b> (always national): capital and operating expenditure of n.statistics(), minus the fixed cost of retired coal, minus carbon tax payments, divided by demand. Same definition as make_p0_n1_sensitivity.py.</li>
+  <li><b>Legend of the hourly chart</b>: the box below it, by category; with the cursor over the chart it shows the values of that hour. Click an entry to hide or show it.</li>
+  <li><b>Units</b>: the hourly chart shows power in MW. With hourly steps, 1 MW during one hour is 1 MWh, so the numbers are also the MWh of that hour. Stored energy is an amount (MWh) and has its own axis on the right, with its zero at the height of the left zero.</li>
+  <li><b>Hourly chart</b>: above zero generation, storage discharge and, for a single bus, net import; below zero storage charging, net export and, in the national view of ten-region runs, grid losses. Curtailment = available minus generated wind and PV.</li>
+  <li><b>Coal lines</b>: available = capacity in service &times; availability of the hour; online min/max = committed capacity (status &times; capacity) &times; minimum load / availability.</li>
+  <li><b>Stored energy</b>: energy in the storage at that hour (state of charge, MWh). Click "..., stored energy" under Storage in the legend; it is drawn against the right axis.</li>
+  <li><b>Curtailment, storage, existing coal, carbon tax</b> (second row): per year, for the selected bus. Existing coal = stations within their lifetime; retired = by the schedule or by the model. Carbon tax = emissions &times; tax rate of the run.</li>
+  <li><b>Grid use</b> (second row, selected year): hours in which the flow of a corridor is at its limit in one direction (flow &ge; 99.9 % of the capacity of that hour), and the mean use of the busier direction. With a bus selected: its corridors only.</li>
+  <li><b>Flow of a corridor</b>: click a line in the map. The table below the map gives the energy sent in each direction in the year (TWh), the hourly chart the flow in MW: one direction above zero, the other below, dotted = limit of that hour, black = net flow. The first row of bar charts then shows the corridor per year (capacity, flow per direction, net flow, hours at the limit, mean use); the second row stays national, with the corridor in black in the grid chart. Flow at the sending end, all lines of the corridor, expansion included. In hours with surplus wind and PV the model can send power in both directions at once (the line losses use up energy that would otherwise be curtailed); the net flow is then the meaningful value.</li>
+  <li><b>Grid</b>: MW per corridor = existing and planned lines of the year, larger of the two directions; red = expansion chosen by the model.</li>
+</ul></details>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const fmt = (v, d = 0) => Number(v).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const S = {runs: [], colours: {}, other: '#ccc', regions: null, run: null, year: null, bus: '', period: 'year',
+           cor: null, mode: 'cap', sum: null, hourly: null, ticket: 0, toggled: {}, disp: null};
+const colour = g => S.colours[g] || S.other;
+const config = {displaylogo: false, responsive: true, doubleClickDelay: 700, modeBarButtonsToRemove: ['lasso2d', 'select2d']};
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  const j = await r.json();
+  if (!r.ok && j.status !== 'error') throw new Error(url + ': ' + r.status);
+  return j;
+}
+function status(html, err) {
+  const s = $('status');
+  s.style.display = html ? 'block' : 'none';
+  s.className = err ? 'err' : '';
+  s.innerHTML = html || '';
+}
+const esc = t => String(t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+
+// ---------------------------------------------------------------- data helpers
+// values of one year for the selected bus, or summed over all buses (bus = '')
+function byGroup(key, year, bus) {
+  const d = S.sum.year[year][key] || {}, out = {};
+  for (const b of Object.keys(d)) {
+    if (bus && b !== bus) continue;
+    for (const [g, v] of Object.entries(d[b])) out[g] = (out[g] || 0) + v;
+  }
+  return out;
+}
+function byBus(key, year, bus) {
+  const d = S.sum.year[year][key] || {};
+  return bus ? (d[bus] || 0) : Object.values(d).reduce((a, b) => a + b, 0);
+}
+const total = o => Object.values(o).reduce((a, b) => a + b, 0);
+const groupOrder = () => S.sum.groups.concat(S.sum.storage_groups);
+
+// ---------------------------------------------------------------- start
+async function init() {
+  const [r, reg] = await Promise.all([getJSON('api/runs'), getJSON('api/regions')]);
+  S.runs = r.runs; S.colours = r.colours; S.other = r.other_colour; S.regions = reg;
+  $('sub').textContent = `${S.runs.length} solved runs in ${r.results}`;
+  const sel = $('run'); let group = null, og = null;
+  for (const x of S.runs) {
+    const name = x.role === 'Main paper' ? 'Main paper' : x.family;
+    if (name !== group) { og = document.createElement('optgroup'); og.label = name; sel.appendChild(og); group = name; }
+    const o = document.createElement('option'); o.value = x.run; og.appendChild(o);
+  }
+  labelRuns();
+  $('period').innerHTML = '<option value="year">Whole year</option>' +
+    MONTHS.map((m, i) => `<option value="${i}">${m}</option>`).join('');
+  sel.onchange = () => openRun(sel.value);
+  $('year').onchange = e => setYear(e.target.value);
+  $('bus').onchange = e => setBus(e.target.value);
+  $('period').onchange = e => { S.period = e.target.value; applyPeriod(); };
+  $('prev').onclick = () => stepMonth(-1); $('next').onclick = () => stepMonth(1); $('reset').onclick = applyPeriod;
+  $('hourbox').onclick = ev => { const el = ev.target.closest && ev.target.closest('[data-k]'); if (el) toggleSeries(Number(el.getAttribute('data-k'))); };
+  $('modeCap').onclick = () => setMode('cap'); $('modeEn').onclick = () => setMode('energy');
+  const wanted = new URLSearchParams(location.search).get('run');
+  const first = S.runs.find(x => x.run === wanted) || S.runs.find(x => x.cached) || S.runs[0];
+  if (first) { sel.value = first.run; openRun(first.run); }
+}
+function labelRuns() {
+  for (const o of $('run').options) {
+    const x = S.runs.find(r => r.run === o.value);
+    o.textContent = `${x.label} (${x.run})` + (x.cached ? '' : '  - not read yet');
+  }
+}
+
+async function openRun(run) {
+  const ticket = ++S.ticket;
+  S.run = run; S.sum = null; S.hourly = null;
+  showInfo();
+  let retry = '';
+  for (;;) {
+    let s;
+    try { s = await getJSON(`api/summary?run=${encodeURIComponent(run)}${retry}`); }
+    catch (e) { s = {status: 'error', log: String(e)}; }
+    if (ticket !== S.ticket) return;
+    retry = '';
+    if (s.status === 'queued' || s.status === 'running') {
+      const others = (s.waiting || []).filter(r => r !== run);
+      status(`Reading <b>${esc(run)}</b> for the first time (${s.seconds} s). One-region runs take about half a minute, ` +
+             `ten-region runs about two minutes. After that the run opens at once.` +
+             (s.status === 'queued' && others.length ? ` Waiting for: ${esc(others.join(', '))}.` : ''));
+      await new Promise(ok => setTimeout(ok, 2000));
+      if (ticket !== S.ticket) return;
+      continue;
+    }
+    if (s.status === 'error') {
+      status(`Could not read <b>${esc(run)}</b>. <button id="again">Try again</button><pre>${esc(s.log || '')}</pre>`, true);
+      await new Promise(ok => { $('again').onclick = ok; });
+      if (ticket !== S.ticket) return;
+      retry = '&retry=1';
+      continue;
+    }
+    S.sum = s; break;
+  }
+  status('');
+  const x = S.runs.find(r => r.run === run); if (x) { x.cached = true; labelRuns(); }
+  const years = S.sum.years.map(String);
+  if (!years.includes(String(S.year))) S.year = years.includes('2030') ? '2030' : years[years.length - 1];
+  $('year').innerHTML = years.map(y => `<option>${y}</option>`).join(''); $('year').value = S.year;
+  const buses = S.sum.buses.map(b => b.name);
+  if (buses.length === 1 || !buses.includes(S.bus)) S.bus = '';
+  $('bus').innerHTML = '<option value="">National (all buses)</option>' +
+    (buses.length > 1 ? buses.map(b => `<option>${esc(b)}</option>`).join('') : '');
+  $('bus').value = S.bus; $('bus').disabled = buses.length === 1;
+  checkCor();
+  drawAll();
+}
+// selected corridor {a, b}: kept only if the run has it in the selected year
+const gridUse = () => S.sum.year[S.year].grid_use || [];
+const corUse = () => S.cor && gridUse().find(c => c.a === S.cor.a && c.b === S.cor.b);
+function checkCor() { if (S.cor && !corUse()) S.cor = null; }
+function setYear(y) { S.year = String(y); $('year').value = S.year; checkCor(); drawMap(); drawBars(); drawDispatch(); }
+function setBus(b) { S.bus = b; S.cor = null; $('bus').value = b; drawMap(); drawBars(); drawDispatch(); }
+function setCor(a, b) {                          // click on a line of the map; a second click takes it back
+  const same = S.cor && S.cor.a === a && S.cor.b === b;
+  S.cor = same ? null : {a, b}; S.bus = ''; $('bus').value = '';
+  drawMap(); drawBars(); drawDispatch();
+}
+function setMode(m) { S.mode = m; $('modeCap').className = m === 'cap' ? 'on' : ''; $('modeEn').className = m === 'energy' ? 'on' : ''; drawMap(); }
+function drawAll() { showInfo(); drawMap(); drawBars(); drawDispatch(); }
+
+// ---------------------------------------------------------------- run description
+function showInfo() {
+  const x = S.runs.find(r => r.run === S.run); if (!x) return;
+  const item = (k, v) => v ? `<b>${k}:</b> ${esc(v)}` : '';
+  const parts = [item('Run', `${x.label} (${x.run})`), item('Role', x.role), item('Description', x.description),
+                 item('Carbon tax', x.carbon_tax), item('Reinvestment', x.reinvestment),
+                 item('Coal retirement', x.coal_retirement), item('Coal flexibility', x.coal_flexibility),
+                 item('Regions', x.regions), item('Years', (x.years || []).join(', '))].filter(Boolean);
+  const set = Object.entries(x.settings || {}).filter(([, v]) => v !== null)
+    .map(([k, v]) => `<div><span>${esc(k)}:</span> ${esc(v)}</div>`).join('');
+  const file = `<div><span>solved:</span> ${esc(x.solved)}</div><div><span>solved.nc:</span> ${x.size_MB} MB</div>` +
+               (x.code_version ? `<div><span>code version:</span> ${esc(x.code_version)}</div>` : '') +
+               (S.sum ? `<div><span>read by the viewer:</span> ${esc(S.sum.extracted)}</div>` : '');
+  $('info').innerHTML = parts.join('<span class="sep">|</span>') +
+    `<details><summary>More run settings</summary><div id="settings">${file}${set}</div></details>`;
+}
+
+// ---------------------------------------------------------------- map
+const PHI = Math.cos(28.5 * Math.PI / 180), K = 30;
+const proj = (lon, lat) => [(lon - 16) * PHI * K, (-20.0 - lat) * K];
+const NE = [33.3, -21.3];                       // end of the dashed import line (towards Cahora Bassa)
+function ringPath(ring) { return ring.map((p, i) => (i ? 'L' : 'M') + proj(p[0], p[1]).map(v => v.toFixed(1)).join(',')).join('') + 'Z'; }
+function wedge(cx, cy, r, a0, a1, fill, opacity) {
+  if (a1 - a0 >= 2 * Math.PI - 1e-6) return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${fill}" fill-opacity="${opacity}"/>`;
+  const p = a => [cx + r * Math.sin(a), cy - r * Math.cos(a)].map(v => v.toFixed(2)).join(',');
+  return `<path d="M${cx},${cy}L${p(a0)}A${r},${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${p(a1)}Z" fill="${fill}" fill-opacity="${opacity}"/>`;
+}
+function drawMap() {
+  if (!S.sum) return;
+  const y = S.sum.year[S.year], buses = S.sum.buses, multi = buses.length > 1, energy = S.mode === 'energy';
+  $('maptitle').textContent = `${S.year}, ${energy ? 'generation' : 'installed capacity'}`;
+  const [w, h] = proj(34.2, -35.2);
+  let svg = '';
+  // regions
+  const layer = S.regions[multi ? '10' : '1'];
+  for (const f of layer.features) {
+    const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
+    const d = polys.map(poly => poly.map(ringPath).join('')).join('');
+    const name = f.properties.name, sel = multi && S.bus === name;
+    svg += `<path class="region${sel ? ' sel' : ''}" data-bus="${esc(multi ? name : '')}" d="${d}"/>`;
+  }
+  const xy = {}; for (const b of buses) xy[b.name] = proj(b.x, b.y);
+  // corridors
+  let labels = '', hits = '';
+  for (const c of y.corridors) {
+    const [x1, y1] = xy[c.a], [x2, y2] = xy[c.b], mw = c.existing + c.expansion;
+    const col = c.expansion > 0 ? '#c0392b' : '#8d949b', wid = Math.max(1, mw / 1000 * 0.9);
+    const sel = S.cor && S.cor.a === c.a && S.cor.b === c.b;
+    if (sel) svg += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#1a1a1a" stroke-width="${(wid + 3.5).toFixed(1)}" stroke-linecap="round"/>`;
+    hits += `<line class="cor" data-a="${esc(c.a)}" data-b="${esc(c.b)}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke-linecap="round"/>`;
+    svg += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="${Math.max(1, mw / 1000 * 0.9).toFixed(1)}" stroke-linecap="round" opacity="0.85"/>`;
+    labels += `<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 + 3}" text-anchor="middle" style="font-size:8.5px">${fmt(c.existing)}` +
+              (c.expansion > 0 ? `<tspan fill="#c0392b" font-weight="bold"> +${fmt(c.expansion)}</tspan>` : '') + `</text>`;
+  }
+  svg += hits;
+  // hydro import
+  for (const b of buses) {
+    const mw = ((y.cap[b.name] || {})['Hydro import (HVDC)']) || 0;
+    if (mw > 0) {
+      const [x1, y1] = xy[b.name], [x2, y2] = proj(NE[0], NE[1]);
+      const hc = colour('Hydro import (HVDC)');
+      svg += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${hc}" stroke-width="2" stroke-dasharray="6 3"/>` +
+             `<circle cx="${x2}" cy="${y2}" r="4.5" fill="${hc}" stroke="#fff" stroke-width="1"/>`;
+      labels += `<text x="${x2 + 4}" y="${y2 - 20}" text-anchor="end" font-weight="bold" style="font-size:11px">Hydro import (HVDC)</text>` +
+                `<text x="${x2 + 4}" y="${y2 - 8}" text-anchor="end" style="font-size:11px">${fmt(mw)} MW</text>`;
+    }
+  }
+  // pies
+  const key = energy ? 'energy' : 'cap';
+  const totals = buses.map(b => total(y[key][b.name] || {}));
+  const maxTotal = Math.max(...totals, 1e-9), rmax = multi ? 30 : 34;
+  let chipGroups = new Set(), sumIn = 0, sumBuilt = 0;
+  buses.forEach((b, i) => {
+    const vals = y[key][b.name] || {}, built = energy ? {} : (y.built[b.name] || {});
+    const [cx, cy] = xy[b.name], r = Math.max(4, rmax * Math.sqrt(totals[i] / maxTotal));
+    let a = 0, pie = '';
+    for (const g of groupOrder()) {
+      const v = vals[g] || 0; if (v <= 0) continue;
+      if (v / maxTotal > 0.002) chipGroups.add(g);
+      const nb = Math.min(built[g] || 0, v);
+      for (const [part, op] of [[v - nb, 1], [nb, 0.45]]) {
+        if (part <= 0) continue;
+        const a1 = a + part / totals[i] * 2 * Math.PI;
+        pie += wedge(cx, cy, r, a, a1, colour(g), op); a = a1;
+      }
+    }
+    const tb = total(built); sumIn += totals[i] - tb; sumBuilt += tb;
+    const sel = multi && S.bus === b.name;
+    svg += `<g class="bus" data-bus="${esc(multi ? b.name : '')}">${pie}<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${sel ? '#000' : '#fff'}" stroke-width="${sel ? 1.6 : 0.8}"/></g>`;
+    const name = multi ? b.name : 'South Africa (single node)';
+    labels += `<text x="${cx}" y="${cy + r + 11}" text-anchor="middle" font-weight="bold">${esc(name)}</text>` +
+      (energy ? `<text x="${cx}" y="${cy + r + 22}" text-anchor="middle">${fmt(totals[i], 1)} TWh</text>`
+              : `<text x="${cx}" y="${cy + r + 22}" text-anchor="middle">${fmt(totals[i] - tb)}<tspan fill="#c9741a" font-weight="bold"> +${fmt(tb)}</tspan> MW</text>`);
+  });
+  const m = $('map');
+  m.setAttribute('viewBox', `0 0 ${w.toFixed(0)} ${h.toFixed(0)}`);
+  m.innerHTML = svg + labels;
+  m.querySelectorAll('[data-bus]').forEach(el => el.onclick = () => {
+    const b = el.getAttribute('data-bus'); if (multi) setBus(S.bus === b ? '' : b);
+  });
+  m.querySelectorAll('.cor').forEach(el => el.onclick = () => setCor(el.getAttribute('data-a'), el.getAttribute('data-b')));
+  // table below the map: plants, capacity and generation by technology, for the selected bus or all
+  const T = k => byGroup(k, S.year, S.bus), cap = T('cap'), blt = T('built'), cnt = T('count'), cntB = T('count_built'), en = T('energy'), dch = T('discharge');
+  let rowsHtml = '', sum = [0, 0, 0, 0, 0];
+  for (const g of groupOrder()) {
+    const v = [cnt[g] || 0, cntB[g] || 0, cap[g] || 0, blt[g] || 0, (en[g] || 0) + (dch[g] || 0)];
+    if (v[2] < 1 && v[4] < 0.05) continue;
+    v.forEach((x, i) => sum[i] += x);
+    rowsHtml += `<tr><td><span class="dot" style="background:${colour(g)}"></span>${esc(g)}</td><td>${fmt(v[0])}</td><td>${v[1] ? '+' + fmt(v[1]) : ''}</td>` +
+                `<td>${fmt(v[2])}</td><td>${v[3] >= 1 ? fmt(v[3]) : ''}</td><td>${fmt(v[4], 1)}</td></tr>`;
+  }
+  const u = corUse(), c0 = u && y.corridors.find(c => c.a === u.a && c.b === u.b);
+  const row = (name, mw, twh, cls) => `<tr${cls ? ' class="sum"' : ''}><td>${name}</td><td>${mw}</td><td>${twh}</td></tr>`;
+  const corTable = !u ? '' : `<table id="plants"><tr><th>${esc(u.a)} - ${esc(u.b)}, ${S.year}</th><th>MW</th><th>TWh</th></tr>` +
+    row(`${esc(u.a)} to ${esc(u.b)}`, '', fmt(u.twh_ab, 1)) + row(`${esc(u.b)} to ${esc(u.a)}`, '', fmt(u.twh_ba, 1)) +
+    row(`Net, to ${esc(u.twh_ab >= u.twh_ba ? u.b : u.a)}`, '', fmt(Math.abs(u.twh_ab - u.twh_ba), 1), true) +
+    (c0 ? row('Existing and planned lines', fmt(c0.existing), '') + row('Expansion by the model', fmt(c0.expansion), '') : '') +
+    row('Limit, larger direction', fmt(u.capacity), '') +
+    row('Hours at the limit', fmt(u.hours_at_limit) + ' h', '') + row('Mean use, busier direction', fmt(100 * u.mean_use, 1) + ' %', '') + `</table>` +
+    `<div class="hint">Flow at the sending end. Click the line again, or a region, to go back.</div>`;
+  const chips = u ? corTable : `<table id="plants"><tr><th>${esc(S.bus || 'National')}, ${S.year}</th><th>Plants</th><th>built</th><th>MW</th><th>of which built</th><th>TWh</th></tr>` +
+    rowsHtml + `<tr class="sum"><td>Total</td><td>${fmt(sum[0])}</td><td>+${fmt(sum[1])}</td><td>${fmt(sum[2])}</td><td>${fmt(sum[3])}</td><td>${fmt(sum[4], 1)}</td></tr></table>` +
+    `<div class="hint">Plants = entries of the model with at least 1 MW in service (a station or project; for new build one entry per region, technology and period). ` +
+    `Demand ${fmt(byBus('demand', S.year, S.bus), 1)} TWh, CO2 ${fmt(byBus('emissions', S.year, S.bus), 1)} Mt.</div>`;
+  $('maplegend').innerHTML = (energy ? `<b>${fmt(total(totals), 1)} TWh</b> generation` :
+      `<b>${fmt(sumIn)}</b> MW input plant <b style="color:var(--built)">+${fmt(sumBuilt)}</b> MW built by the model (pale)`) +
+    (y.corridors.length ? ' &nbsp; grid in MW, <span style="color:var(--red)">red = expansion</span>' : '') +
+    (multi ? ' &nbsp; <span class="hint">click a region or a line to select it</span>' : '') + chips;
+}
+
+// ---------------------------------------------------------------- bar charts
+function barLayout(title, unit) {
+  const years = S.sum.years.map(String);
+  return {
+    title: {text: `<b>${title}</b>`, font: {size: 11.5}, x: 0.02, xanchor: 'left', y: 0.97},
+    barmode: 'relative', showlegend: false, margin: {l: 38, r: 6, t: 30, b: 26}, bargap: years.length <= 2 ? 0.6 : years.length <= 4 ? 0.45 : 0.3,
+    font: {family: 'Arial, Liberation Sans, sans-serif', size: 10, color: '#1a1a1a'},
+    xaxis: {type: 'category', categoryorder: 'array', categoryarray: years, tickvals: years.map((y, i) => i), range: [-0.6, years.length - 0.4],
+            ticktext: years.map(y => y === S.year ? `<b><u>${y}</u></b>` : y), fixedrange: true},
+    yaxis: {gridcolor: '#e6e8ea', zerolinecolor: '#999', fixedrange: true, title: {text: unit, font: {size: 10}, standoff: 2}},
+    uniformtext: {mode: 'hide', minsize: 8}, hoverlabel: {font: {size: 11}}, annotations: [],
+  };
+}
+// own tooltip for the bar charts: the whole bar of the year under the cursor (total first)
+function barTip(id, htmlByYear, axis) {
+  const gd = $(id), tip = $('tip');
+  for (const ev of ['plotly_click', 'plotly_hover', 'plotly_unhover']) gd.removeAllListeners && gd.removeAllListeners(ev);
+  if (!gd.on) return;
+  if (!axis) gd.on('plotly_click', ev => setYear(ev.points[0].x));
+  gd.on('plotly_hover', ev => {
+    tip.innerHTML = htmlByYear[String(ev.points[0][axis || 'x'])] || ''; tip.style.display = 'block';
+    const e = ev.event, w = tip.offsetWidth, hgt = tip.offsetHeight;
+    tip.style.left = Math.max(4, e.clientX + 16 + w > window.innerWidth ? e.clientX - w - 16 : e.clientX + 16) + 'px';
+    tip.style.top = Math.max(4, Math.min(e.clientY - 20, window.innerHeight - hgt - 6)) + 'px';
+  });
+  gd.on('plotly_unhover', () => { tip.style.display = 'none'; });
+}
+const tipRow = (name, value, col, cls) => `<div class="row${cls ? ' ' + cls : ''}"><span>` +
+  (col ? `<span class="dot" style="background:${col}"></span>` : '') + `${esc(name)}</span><span>${value}</span></div>`;
+function stacked(id, title, unit, valuesByYear, scale, digits, extra) {
+  const years = S.sum.years.map(String);
+  const groups = groupOrder().concat(['Load shedding']).filter((g, i, a) => a.indexOf(g) === i);
+  stackSeries(id, title, unit, groups.map(g => ({name: g, color: colour(g), y: years.map(y => (valuesByYear[y][g] || 0) * scale)})), digits, extra);
+}
+// stacked bars per year from a list of series [{name, color, y: [value per year]}], bottom to top
+function stackSeries(id, title, unit, list, digits, extra, empty) {
+  const years = S.sum.years.map(String), traces = [], layout = barLayout(title, unit);
+  const tot = years.map(() => 0);
+  for (const s of list) {
+    const v = s.y;
+    if (Math.max(...v.map(Math.abs)) < Math.pow(10, -digits) / 2) continue;
+    v.forEach((x, i) => tot[i] += x);
+    traces.push({type: 'bar', name: s.name, x: years, y: v, marker: {color: s.color},
+                 text: v.map(x => x >= Math.pow(10, 1 - digits) ? fmt(x, x < 10 ? Math.max(digits, 1) : 0) : ''),
+                 textposition: 'inside', insidetextanchor: 'middle', textangle: 0, textfont: {size: 9},
+                 hoverinfo: 'none'});
+  }
+  const top = Math.max(...tot, 1e-9);
+  if (!traces.length) {                       // nothing to show: keep the frame, say why
+    traces.push({type: 'bar', x: years, y: years.map(() => 0), hoverinfo: 'none'});
+    layout.annotations.push({xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, showarrow: false, text: empty || 'none', font: {size: 11, color: '#666'}});
+    layout.yaxis.range = [0, 1];
+    Plotly.react(id, traces, layout, config); barTip(id, {}); return;
+  }
+  years.forEach((y, i) => layout.annotations.push({x: i, y: tot[i], text: fmt(tot[i], tot[i] < 10 ? Math.max(digits, 1) : 0), showarrow: false,
+                                                   yshift: 8, font: {size: 10}}));
+  layout.yaxis.range = [0, top * 1.14];
+  const more = extra ? (extra(traces, layout, years, top) || {}) : {};
+  const html = {};
+  years.forEach((y, i) => {
+    const rows = traces.filter(tr => tr.type === 'bar' && Math.abs(tr.y[i]) >= Math.pow(10, -digits) / 2).reverse()
+      .map(tr => tipRow(tr.name, fmt(tr.y[i], digits), tr.marker.color)).join('');
+    html[y] = `<div class="row tot"><span>${y} total</span><span>${fmt(tot[i], digits)} ${unit}</span></div>` + (more[y] || '') + rows;
+  });
+  Plotly.react(id, traces, layout, config);
+  barTip(id, html);
+}
+// bars per year with values above and below zero, from [{name, color (one or one per year), y: [value per year]}]
+function signedBars(id, title, unit, list, digits) {
+  const years = S.sum.years.map(String), layout = barLayout(title, unit), small = Math.pow(10, -digits) / 2;
+  const col = (s, i) => Array.isArray(s.color) ? s.color[i] : s.color;
+  const traces = list.map(s => ({type: 'bar', name: s.name, x: years, y: s.y, marker: {color: s.color},
+    text: s.y.map(v => Math.abs(v) >= small ? fmt(Math.abs(v), digits) : ''), textposition: 'inside', insidetextanchor: 'middle',
+    textangle: 0, textfont: {size: 9}, hoverinfo: 'none'}));
+  const side = sign => years.map((y, i) => list.reduce((a, s) => a + (sign * s.y[i] > 0 ? s.y[i] : 0), 0));
+  const hi = Math.max(...side(1), 1e-9), lo = Math.min(...side(-1), 0), pad = (hi - lo) * 0.14;
+  layout.yaxis.range = [lo < 0 ? lo - pad : 0, hi + pad];
+  const html = {};
+  years.forEach((y, i) => { html[y] = `<div class="row tot"><span>${y}</span><span>${unit}</span></div>` +
+    list.map(s => tipRow(s.name, fmt(Math.abs(s.y[i]), digits), col(s, i))).join(''); });
+  Plotly.react(id, traces, layout, config);
+  barTip(id, html);
+}
+// first row with a corridor selected: the corridor per year
+function drawCorBars() {
+  const years = S.sum.years.map(String), Y = S.sum.year, {a, b} = S.cor, name = `${a} - ${b}`;
+  const same = c => c.a === a && c.b === b;
+  const U = years.map(y => (Y[y].grid_use || []).find(same) || {}), K = years.map(y => (Y[y].corridors || []).find(same) || {});
+  const v = (list, k) => list.map(o => o[k] || 0);
+  const A = '#4a6fb5', B = '#d9963a';
+  stackSeries('barCap', `Capacity (MW), ${name}`, 'MW',
+    [{name: 'Existing and planned lines', color: '#8d949b', y: v(K, 'existing')}, {name: 'Expansion by the model', color: '#c0392b', y: v(K, 'expansion')}], 0);
+  signedBars('barNew', `Flow (TWh): <span style="color:${A}">to ${b}</span>, <span style="color:${B}">to ${a}</span>`, 'TWh',
+    [{name: `${a} to ${b}`, color: A, y: v(U, 'twh_ab')}, {name: `${b} to ${a}`, color: B, y: v(U, 'twh_ba').map(x => -x)}], 1);
+  const net = U.map(u => (u.twh_ab || 0) - (u.twh_ba || 0));
+  signedBars('barEn', `Net flow (TWh): <span style="color:${A}">to ${b}</span>, <span style="color:${B}">to ${a}</span>`, 'TWh',
+    [{name: 'Net flow', color: net.map(x => x >= 0 ? A : B), y: net}], 1);
+  stackSeries('barCo2', `Hours at the limit, ${name}`, 'h', [{name: 'Hours at the limit', color: '#8d949b', y: v(U, 'hours_at_limit')}], 0);
+  stackSeries('barCost', `Mean use, busier direction (%), ${name}`, '%', [{name: 'Mean use', color: '#8d949b', y: v(U, 'mean_use').map(x => 100 * x)}], 1);
+}
+function drawBars() {
+  if (!S.sum) return;
+  if (S.cor) { drawCorBars(); drawBars2(); return; }
+  const years = S.sum.years.map(String), where = S.bus || 'National';
+  const pick = key => Object.fromEntries(years.map(y => [y, byGroup(key, y, S.bus)]));
+  stacked('barCap', `Installed capacity (GW), ${where}`, 'GW', pick('cap'), 1e-3, 1);
+  stacked('barNew', `New capacity (GW), ${where}`, 'GW', pick('new'), 1e-3, 1);
+  const dem = years.map(y => byBus('demand', y, S.bus));
+  stacked('barEn', `Energy, <span style="color:#c0392b">demand</span> (TWh), ${where}`, 'TWh', pick('energy'), 1, 0,
+    (traces, layout, yrs, top) => {
+      traces.push({type: 'scatter', mode: 'markers', name: 'Demand', x: yrs, y: dem,
+                   marker: {symbol: 'line-ew', size: 26, line: {color: '#c0392b', width: 2.5}},
+                   hoverinfo: 'none'});
+      layout.yaxis.range = [0, Math.max(top, ...dem) * 1.14];
+      return Object.fromEntries(yrs.map((y, i) => [y, tipRow('Demand', fmt(dem[i], 1) + ' TWh', '#c0392b', 'tot')]));
+    });
+  // CO2
+  const co2 = years.map(y => byBus('emissions', y, S.bus)), l2 = barLayout(`CO2 emissions (Mt), ${where}`, 'Mt');
+  l2.yaxis.range = [0, Math.max(...co2, 1e-9) * 1.14];
+  Plotly.react('barCo2', [{type: 'bar', x: years, y: co2, marker: {color: '#4a4541'}, text: co2.map(v => fmt(v, v < 10 ? 1 : 0)),
+                           textposition: 'outside', cliponaxis: false, textfont: {size: 10},
+                           hoverinfo: 'none'}], l2, config);
+  barTip('barCo2', Object.fromEntries(years.map((y, i) => [y, `<div class="row"><span><b>${y}</b></span><span><b>${fmt(co2[i], 1)} Mt</b></span></div>`])));
+  // cost, national
+  const cost = years.map(y => S.sum.year[y].cost), d = years.map(y => byBus('demand', y, ''));
+  const cap = cost.map((c, i) => c.capital_fixed_bn / d[i]), op = cost.map((c, i) => c.operating_excl_tax_bn / d[i]);
+  const l3 = barLayout('National cost (R/kWh), excl. carbon tax', 'R/kWh');
+  const tip = Object.fromEntries(years.map((y, i) => { const c = cost[i]; return [y,
+    `<div class="row tot"><span>${y} total</span><span>${fmt(cap[i] + op[i], 3)} R/kWh</span></div>` +
+    tipRow('Capital and fixed cost', fmt(cap[i], 3), '#c9a27a') + tipRow('Operating cost', fmt(op[i], 3), '#8491b4') +
+    `<div class="note">system cost excl. tax ${fmt(c.system_cost_excl_tax_bn, 1)} bn ZAR<br>` +
+    (c.tax_known ? `carbon tax paid ${fmt(c.carbon_tax_bn, 1)} bn ZAR (not included)` : 'tax rate of the run unknown: any tax is still included') +
+    `<br>fixed cost of retired coal ${fmt(c.fom_retired_coal_bn, 1)} bn ZAR (not included)</div>`]; }));
+  l3.yaxis.range = [0, Math.max(...cap.map((v, i) => v + op[i]), 1e-9) * 1.14];
+  years.forEach((y, i) => l3.annotations.push({x: i, y: cap[i] + op[i], text: fmt(cap[i] + op[i], 2), showarrow: false, yshift: 8, font: {size: 10}}));
+  const bar = (name, v, col) => ({type: 'bar', name, x: years, y: v, marker: {color: col}, text: v.map(x => fmt(x, 2)),
+    textposition: 'inside', insidetextanchor: 'middle', textangle: 0, textfont: {size: 9}, hoverinfo: 'none'});
+  Plotly.react('barCost', [bar('Operating cost', op, '#8491b4'), bar('Capital and fixed cost', cap, '#c9a27a')], l3, config);
+  barTip('barCost', tip);
+  drawBars2();
+}
+
+function drawBars2() {
+  const years = S.sum.years.map(String), where = S.bus || 'National', Y = S.sum.year;
+  const pct = v => fmt(100 * v, 1) + ' %';
+  // curtailment of wind and PV
+  const curt = years.map(y => byBus('curtailment', y, S.bus));
+  const vre = years.map(y => { const e = byGroup('energy', y, S.bus); return (e['Wind'] || 0) + (e['Solar PV (utility)'] || 0) + (e['Solar PV (rooftop)'] || 0); });
+  stackSeries('barCurt', `Curtailment, wind and PV (TWh), ${where}`, 'TWh', [{name: 'Curtailed', color: '#b5b5b5', y: curt}], 1,
+    (tr, lay, yrs) => Object.fromEntries(yrs.map((y, i) => [y, tipRow('Generated wind and PV', fmt(vre[i], 1) + ' TWh') +
+      tipRow('Share of available curtailed', vre[i] + curt[i] > 0 ? pct(curt[i] / (vre[i] + curt[i])) : '-')])), 'no curtailment');
+  // storage
+  const dis = Object.fromEntries(years.map(y => [y, byGroup('discharge', y, S.bus)]));
+  const cha = years.map(y => total(byGroup('charge', y, S.bus)));
+  stackSeries('barSto', `Storage discharge (TWh), ${where}`, 'TWh',
+    S.sum.storage_groups.map(g => ({name: g, color: colour(g), y: years.map(y => dis[y][g] || 0)})), 1,
+    (tr, lay, yrs) => Object.fromEntries(yrs.map((y, i) => { const d = total(dis[y]); return [y,
+      tipRow('Charging', fmt(cha[i], 1) + ' TWh') + tipRow('Losses', fmt(cha[i] - d, 1) + ' TWh', null, 'tot')]; })), 'no storage use');
+  // coal fleet
+  const fleet = k => years.map(y => { const f = Y[y].coal_fleet || {}; return Object.keys(f).filter(b => !S.bus || b === S.bus).reduce((a, b) => a + f[b][k], 0) / 1e3; });
+  stackSeries('barCoal', `Existing coal: <span style="color:${colour('Coal')}">in service</span>, retired (GW), ${where}`, 'GW',
+    [{name: 'In service', color: colour('Coal'), y: fleet('in_service')}, {name: 'Retired (schedule and model)', color: '#d8cfc6', y: fleet('retired')}], 1,
+    null, 'no existing coal here');
+  // carbon tax
+  const rate = years.map(y => Y[y].cost.carbon_tax_rate), known = years.every(y => Y[y].cost.tax_known);
+  const tax = years.map((y, i) => byBus('emissions', y, S.bus) * (rate[i] || 0) / 1e3);
+  stackSeries('barTax', `Carbon tax paid (bn ZAR), ${where}`, 'bn ZAR', [{name: 'Carbon tax', color: '#b0563f', y: tax}], 1,
+    (tr, lay, yrs) => Object.fromEntries(yrs.map((y, i) => [y, tipRow('Tax rate', fmt(rate[i] || 0) + ' R/tCO2') +
+      tipRow('Emissions', fmt(byBus('emissions', y, S.bus), 1) + ' Mt')])), known ? 'no carbon tax in this run' : 'tax rate of the run unknown');
+  // grid use of the selected year
+  const use = (Y[S.year].grid_use || []).filter(c => !S.bus || c.a === S.bus || c.b === S.bus)
+    .sort((p, q) => p.hours_at_limit - q.hours_at_limit || p.mean_use - q.mean_use);
+  const lay = {
+    title: {text: `<b>Grid ${S.year}: hours at the limit</b>, mean use`, font: {size: 11.5}, x: 0.02, xanchor: 'left', y: 0.97},
+    showlegend: false, margin: {l: 168, r: 44, t: 30, b: 26}, bargap: 0.25, annotations: [],
+    font: {family: 'Arial, Liberation Sans, sans-serif', size: 9.5, color: '#1a1a1a'},
+    xaxis: {gridcolor: '#e6e8ea', fixedrange: true, rangemode: 'tozero', title: {text: 'hours', font: {size: 10}, standoff: 2}},
+    yaxis: {type: 'category', fixedrange: true, automargin: false, ticksuffix: ' '},
+  };
+  const names = use.map(c => `${c.a} - ${c.b}`), html = {};
+  use.forEach((c, i) => { html[names[i]] = `<div class="row tot"><span>${esc(names[i])}</span><span>${S.year}</span></div>` +
+    tipRow('Hours at the limit', fmt(c.hours_at_limit)) + tipRow('Mean use (busier direction)', pct(c.mean_use)) +
+    tipRow('Capacity', fmt(c.capacity) + ' MW') + tipRow(`${c.a} to ${c.b}`, fmt(c.twh_ab, 1) + ' TWh') + tipRow(`${c.b} to ${c.a}`, fmt(c.twh_ba, 1) + ' TWh'); });
+  if (!use.length) lay.annotations.push({xref: 'paper', yref: 'paper', x: 0.3, y: 0.5, showarrow: false, text: 'single node: no grid', font: {size: 11, color: '#666'}});
+  Plotly.react('barGrid', [{type: 'bar', orientation: 'h', y: names, x: use.map(c => c.hours_at_limit), marker: {color: use.map(c => S.cor && c.a === S.cor.a && c.b === S.cor.b ? '#1a1a1a' : '#8d949b')},
+    text: use.map(c => `${fmt(c.hours_at_limit)} h, ${fmt(100 * c.mean_use)} %`), textposition: 'outside', cliponaxis: false,
+    textfont: {size: 9}, hoverinfo: 'none'}], lay, config);
+  barTip('barGrid', html, 'y');
+}
+
+// ---------------------------------------------------------------- hourly dispatch
+async function drawDispatch() {
+  if (!S.sum) return;
+  const run = S.run, year = S.year, bus = S.bus, ticket = S.ticket, cor = S.cor;
+  $('disptitle').textContent = cor ? `Flow ${cor.a} - ${cor.b} | ${year}` : `${bus || 'National'} | ${year}`;
+  const h = await getJSON(cor ? `api/flow?run=${encodeURIComponent(run)}&year=${year}&a=${encodeURIComponent(cor.a)}&b=${encodeURIComponent(cor.b)}`
+                              : `api/hourly?run=${encodeURIComponent(run)}&year=${year}&bus=${encodeURIComponent(bus)}`);
+  if (ticket !== S.ticket || year !== S.year || bus !== S.bus || cor !== S.cor) return;
+  if (!h.series) { status(`No hourly data: ${esc(h.log || h.status || '')}`, true); return; }
+  S.hourly = h;
+  const t = h.time, s = h.series, traces = [], meta = [];
+  // every series gets a category for the legend below the chart
+  const add = (tr, cat, dot, unit, isLine, offAtStart) => {
+    const on = tr.name in S.toggled ? S.toggled[tr.name] : !offAtStart;
+    tr.visible = on ? true : 'legendonly'; tr.hoverinfo = 'none';
+    traces.push(tr); meta.push({cat, dot, unit: unit || 'MW', line: !!isLine});
+  };
+  const area = (name, y, group, col, cat, extra, dot) => add(Object.assign({
+    type: 'scatter', mode: 'lines', name, x: t, y, stackgroup: group, line: {width: 0, color: col}, fillcolor: col,
+    hoveron: 'points'}, extra || {}), cat, dot || col);
+  const line = (name, key, col, dash, width) => { if (s[key]) add({
+    type: 'scatter', mode: 'lines', name, x: t, y: s[key], line: {color: col, width: width || 1, dash: dash || 'solid'}}, 'Lines', col, 'MW', true); };
+  const RE = ['Wind', 'Solar PV (utility)', 'Solar PV (rooftop)', 'CSP', 'Hydro', 'Hydro import (HVDC)', 'Bioenergy'];
+  const shed = 'Load shedding';
+  if (cor) {                                    // one corridor: flow per direction and the limit of each direction
+    const neg = v => -v, limit = (name, y) => add({type: 'scatter', mode: 'lines', name, x: t, y,
+      line: {color: '#c0392b', width: 1, dash: 'dot'}}, 'Lines', '#c0392b', 'MW', true);
+    area(`${cor.a} to ${cor.b}`, s.ab, 'pos', '#4a6fb5', 'Grid');
+    area(`${cor.b} to ${cor.a}`, s.ba.map(neg), 'neg', '#d9963a', 'Grid');
+    limit(`Limit ${cor.a} to ${cor.b}`, s.cap_ab); limit(`Limit ${cor.b} to ${cor.a}`, s.cap_ba.map(neg));
+    add({type: 'scatter', mode: 'lines', name: `Net flow (+ = to ${cor.b})`, x: t, y: s.ab.map((v, i) => Math.round((v - s.ba[i]) * 10) / 10),
+         line: {color: '#1a1a1a', width: 1.2}}, 'Lines', '#1a1a1a', 'MW', true);
+  }
+  for (const g of S.sum.groups.filter(g => g !== shed)) if (s[g]) area(g, s[g], 'pos', colour(g), RE.includes(g) ? 'Renewables' : 'Conventional');
+  for (const g of S.sum.storage_groups) if (s[g]) area(`${g} (discharging)`, s[g], 'pos', colour(g), 'Storage');
+  if (s[shed]) area(shed, s[shed], 'pos', colour(shed), 'Lines');
+  if (s.net_import) {
+    const imp = s.net_import.map(v => Math.max(v, 0)), exp = s.net_import.map(v => Math.min(v, 0));
+    if (imp.some(v => v > 0.5)) area('Net import', imp, 'pos', '#b9bec4', 'Grid');
+    if (exp.some(v => v < -0.5)) area('Net export', exp, 'neg', '#b9bec4', 'Grid');
+  }
+  if (s.grid_losses) area('Grid losses', s.grid_losses.map(v => -v), 'neg', '#d9dcdf', 'Grid');
+  for (const g of S.sum.storage_groups) if (s['charge:' + g]) area(`${g} (charging)`, s['charge:' + g].map(v => -v), 'neg', colour(g), 'Storage', {opacity: 0.6});
+  if (s.curtailment) area('Curtailment', s.curtailment, 'pos', 'rgba(0,0,0,0)', 'Renewables',
+    {fillpattern: {shape: '/', fgcolor: '#b5b5b5', bgcolor: 'rgba(255,255,255,0)', size: 5, solidity: 0.3}, line: {width: 0.5, color: '#b5b5b5'}}, '#b5b5b5');
+  for (const g of S.sum.storage_groups) if (s['level:' + g]) add({
+    type: 'scatter', mode: 'lines', name: `${g}, stored energy`, x: t, y: s['level:' + g], yaxis: 'y2',
+    line: {color: colour(g), width: 1.3, dash: 'dashdot'}}, 'Storage', colour(g), 'MWh', true, true);
+  line('Coal available', 'coal_available', '#999', 'dot');
+  line('Coal online, max', 'coal_online_max', '#4a6fb5', 'dash');
+  line('Coal online, min', 'coal_online_min', '#c0392b', 'dot');
+  line('Demand', 'demand', '#c0392b', 'solid', 1.8);
+  const layout = {
+    margin: {l: 62, r: 54, t: 6, b: 30}, hovermode: 'x', showlegend: false,
+    font: {family: 'Arial, Liberation Sans, sans-serif', size: 11, color: '#1a1a1a'},
+    xaxis: {type: 'date', gridcolor: '#eef0f1', range: periodRange(), showspikes: true, spikemode: 'across',
+            spikesnap: 'data', spikethickness: 1, spikecolor: '#555', spikedash: 'solid'},
+    yaxis: {title: {text: 'Power (MW)'}, gridcolor: '#e6e8ea', zerolinecolor: '#888', tickformat: '~s'},
+    yaxis2: {title: {text: 'Stored energy (MWh)', font: {size: 10}}, overlaying: 'y', side: 'right', showgrid: false, tickformat: '~s', rangemode: 'tozero', fixedrange: true},
+  };
+  Plotly.react('dispatch', traces, layout, config);
+  const gd = $('dispatch');
+  gd.removeAllListeners && gd.removeAllListeners('plotly_hover');
+  S.disp = {traces, meta, i: null};
+  gd.on('plotly_hover', ev => { S.disp.i = ev.points[0].pointNumber; renderLegend(); });
+  gd.removeAllListeners && gd.removeAllListeners('plotly_relayout');
+  gd.on('plotly_relayout', ev => { if (!ev || !Object.keys(ev).some(k => k.startsWith('yaxis2'))) alignZero(); });
+  alignZero();
+  renderLegend();
+  $('prev').disabled = $('next').disabled = S.period === 'year';
+}
+// legend below the chart, by category, with the values of the hour under the cursor; click = hide or show
+const CATS = ['Lines', 'Conventional', 'Renewables', 'Storage', 'Grid'];
+function renderLegend() {
+  const d = S.disp; if (!d) return;
+  const i = d.i;
+  let html = '<div class="when">' + (i === null ? '' : `<b>${esc(d.traces[0].x[i])}</b> &nbsp; values in MW &nbsp; `) +
+    '<span class="hint">' + (i === null ? 'Move the cursor over the chart for the values of an hour. ' : '') + 'Click an entry to hide or show it.</span></div><div class="cats">';
+  for (const c of CATS) {
+    const ks = d.traces.map((tr, k) => k).filter(k => d.meta[k].cat === c).reverse();
+    if (!ks.length) continue;
+    if (c === 'Storage') {                    // one row per storage, discharging / charging / stored energy side by side
+      const cols = [[' (discharging)', 'Discharging'], [' (charging)', 'Charging'], [', stored energy', 'Stored energy (MWh)']];
+      html += '<div class="cat"><div class="ch">Storage</div><table class="sto"><tr><th></th>' + cols.map(x => `<th>${x[1]}</th>`).join('') + '</tr>';
+      for (const g of S.sum.storage_groups) {
+        const cells = cols.map(([suffix]) => {
+          const k = d.traces.findIndex(tr => tr.name === g + suffix);
+          if (k < 0) return '<td></td>';
+          const tr = d.traces[k], m = d.meta[k], off = tr.visible === 'legendonly';
+          return `<td class="e${off ? ' off' : ''}" data-k="${k}"><span class="${m.line ? 'ln' : 'dot'}" style="background:${m.dot}"></span>` +
+                 `<b>${i === null || off ? (off ? 'off' : '') : fmt(Math.round(tr.y[i]) || 0)}</b></td>`;
+        });
+        if (cells.some(x => x !== '<td></td>')) html += `<tr><td>${esc(g)}</td>${cells.join('')}</tr>`;
+      }
+      html += '</table></div>';
+      continue;
+    }
+    html += `<div class="cat"><div class="ch">${c}</div><div class="es${c === 'Conventional' && ks.length > 4 ? ' two' : ''}">` + ks.map(k => {
+      const tr = d.traces[k], m = d.meta[k], off = tr.visible === 'legendonly';
+      const v = `<b>${i === null || off ? '' : fmt(Math.round(tr.y[i]) || 0)}</b>`;
+      return `<div class="e${off ? ' off' : ''}" data-k="${k}"><span><span class="${m.line ? 'ln' : 'dot'}" style="background:${m.dot}"></span>${esc(tr.name)}</span>${v}</div>`;
+    }).join('') + '</div></div>';
+  }
+  $('hourbox').innerHTML = html + '</div>';
+}
+// right axis (stored energy): zero at the same height as the zero of the left axis
+function alignZero() {
+  const gd = $('dispatch'), d = S.disp;
+  if (!d || !gd._fullLayout || !gd._fullLayout.yaxis) return;
+  const level = d.traces.filter(tr => tr.yaxis === 'y2' && tr.visible !== 'legendonly');
+  if (!level.length) return;
+  const r = gd._fullLayout.yaxis.range, f = (0 - r[0]) / (r[1] - r[0]);
+  let top = 1; for (const tr of level) for (const v of tr.y) if (v > top) top = v;
+  top *= 1.05;
+  if (!(f > 0 && f < 0.95)) { Plotly.relayout(gd, {'yaxis2.range': [0, top]}); return; }
+  Plotly.relayout(gd, {'yaxis2.range': [-f / (1 - f) * top, top]});
+}
+function toggleSeries(k) {
+  const tr = S.disp.traces[k], show = tr.visible === 'legendonly';
+  S.toggled[tr.name] = show;
+  Plotly.restyle('dispatch', {visible: show ? true : 'legendonly'}, [k]);
+  tr.visible = show ? true : 'legendonly';
+  renderLegend();
+  alignZero();
+}
+function periodRange() {
+  const t = S.hourly.time;
+  if (S.period === 'year') return [t[0], t[t.length - 1]];
+  const y = t[0].slice(0, 4), m = Number(S.period), pad = n => String(n).padStart(2, '0');
+  const end = m === 11 ? `${Number(y) + 1}-01-01 00:00` : `${y}-${pad(m + 2)}-01 00:00`;
+  return [`${y}-${pad(m + 1)}-01 00:00`, end];
+}
+function applyPeriod() {
+  $('prev').disabled = $('next').disabled = S.period === 'year';
+  if (S.hourly) Plotly.relayout('dispatch', {'xaxis.range': periodRange(), 'yaxis.autorange': true});
+}
+function stepMonth(d) {
+  if (S.period === 'year') return;
+  S.period = String((Number(S.period) + d + 12) % 12); $('period').value = S.period; applyPeriod();
+}
+
+init().catch(e => status('Could not start: ' + esc(e), true));
+</script>
+</body>
+</html>

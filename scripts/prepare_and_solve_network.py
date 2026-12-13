@@ -240,6 +240,13 @@ def add_coal_decom(n, start_limits, full_outages_pu_max):
     endogenous_decom_start_year = snakemake.config["electricity"]["conventional_generators"]["endogenous_decomssioning_start_year"]
     phased_decom = SCENARIO_SETUP["phased_decom"]
     decom_periods = n.investment_periods[n.investment_periods >= endogenous_decom_start_year]
+    # Optional column coal_decom_max_years_to_eol of the scenario file, default off (AM 2026-12-13). With a
+    # value N the model may retire a station in period y only if its end of life (build_year + lifetime =
+    # decommissioning_date of fixed_technologies.xlsx) is at most N years after y; a younger station follows
+    # the plan (phased_decom) exactly in that period. Stops the retirement of the newest stations (Kusile).
+    max_years_to_eol = str(SCENARIO_SETUP.get("coal_decom_max_years_to_eol", "none")).strip().lower()
+    max_years_to_eol = None if max_years_to_eol in ("none", "nan", "", "-") else float(max_years_to_eol)
+    end_of_life = n.generators["build_year"] + n.generators["lifetime"]
     pre_decom_periods = n.investment_periods[n.investment_periods < endogenous_decom_start_year]
 
     if phased_decom not in ["None","none","","-"]:
@@ -289,7 +296,10 @@ def add_coal_decom(n, start_limits, full_outages_pu_max):
 
             has_ret_vars = len(retired_y) > 0
             
-            decom_status = ">=" if SCENARIO_SETUP["endogenous_coal_decom"] and y>=endogenous_decom_start_year else "=="
+            too_young = max_years_to_eol is not None and end_of_life.loc[gen] - y > max_years_to_eol
+            decom_status = ">=" if SCENARIO_SETUP["endogenous_coal_decom"] and y>=endogenous_decom_start_year and not too_young else "=="
+            if too_young and SCENARIO_SETUP["endogenous_coal_decom"] and y>=endogenous_decom_start_year:
+                logging.info(f"coal_decom_max_years_to_eol={max_years_to_eol:.0f}: {gen} (end of life {end_of_life.loc[gen]:.0f}) not retirable by the model in {y}")
             p_nom_ret_sum = p_nom_ret.loc[retired_y].sum() 
             p_nom_ret_sum1 = p_nom_ret.loc[retired_y1].sum() 
 

@@ -1,0 +1,9 @@
+#!/bin/bash --login
+# IMPORTANT: Run this script DIRECTLY on the frontend (NOT via sbatch), like run_head.job:
+#   tmux new -s ct0gl
+#   bash run_head_ct0gl.job
+#
+# Runs with the reinvestment rule 'total investment' (2026-12-09): 10-bus CT0GL_BASE_R, _BASE_R50, _CT_R,
+# _CT_R50 and the 1-bus families N1NOEDCL and N1NOEDCSL1L. Scenario file, config and notes are in
+# /beegfs/scratch/agma/iew_paper_outputs/ct0gl_runs_2026-12-09/ ; this file only calls the start script there.
+bash /beegfs/scratch/agma/iew_paper_outputs/ct0gl_runs_2026-12-09/run_ct0gl_head.sh

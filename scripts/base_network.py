@@ -139,6 +139,14 @@ def line_derating(n, lines):
 
     return pu_max
 
+def line_marginal_cost():
+    # Optional column line_marginal_cost of the scenario file [ZAR/MWh sent], default 0. A small cost
+    # on every link stops the model from sending surplus power in both directions of a corridor
+    # (or round a loop) to use it up in line losses instead of curtailing it. Fictitious cost:
+    # deduct flow x cost from the reported system cost.
+    value = SCENARIO_SETUP.get("line_marginal_cost", "none")
+    return 0.0 if str(value).strip().lower() in ("none", "nan", "") else float(value)
+
 def add_components_to_network(n, buses, lines, line_config):
     n.import_components_from_dataframe(buses, "Bus")
 #   Only a transfer model is used, with allowable efficiency losses
@@ -155,6 +163,7 @@ def add_components_to_network(n, buses, lines, line_config):
             bus1 = lines["bus1"],
             length = lines["length"],
             efficiency = 1-line_config["losses"]*lines["length"]/1000,
+            marginal_cost = line_marginal_cost(),
             p_max_pu = pu_max,
             p_min_pu = 0, # single direction 2 links represent 1 line
             lifetime = 100,
@@ -180,6 +189,7 @@ def add_expansion_links(n, lines, line_config):
             bus1 = lines["bus1"].values,
             length = lines["length"].values,
             efficiency = (1-line_config["losses"]*lines["length"]/1000).values,
+            marginal_cost = line_marginal_cost(),
             p_min_pu = 0,
             lifetime = line_config["hvac_overhead"]["lifetime"],
             build_year = y,

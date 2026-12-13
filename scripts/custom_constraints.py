@@ -1,6 +1,7 @@
 import logging
 import re
 import pandas as pd
+import numpy as np
 import pypsa
 from pypsa.descriptors import get_switchable_as_dense as get_as_dense, expand_series, get_activity_mask
 from pypsa.optimization.common import reindex
@@ -369,6 +370,10 @@ def add_ct_reinvestment_constraint(n, sns, SCENARIO_SETUP, snakemake):
     Must be called after scale_costs(n, 1e3) — capital_cost in n is already
     divided by 1e3, so ct_revenues is scaled by the same factor.
     """
+    # AM added 2026-12-07: scenarios with reinvest_rule = lumpsum use the investment-sum rule below;
+    # every other scenario keeps the annualised rule of this function unchanged.
+    if str(SCENARIO_SETUP.get("reinvest_rule", "none")).strip().lower() == "lumpsum":
+        return add_ct_reinvestment_constraint_lumpsum(n, sns, SCENARIO_SETUP, snakemake)
     reinvest_carriers = ['wind', 'wind_low', 'solar_pv', 'solar_pv_low']
     ct_rate = 462  # R/tCO2 — official SA 2030 headline rate
 
@@ -477,6 +482,10 @@ def add_ct_reinvestment_constraint_multiyear(n, sns, SCENARIO_SETUP, snakemake):
     Constraint is skipped for periods where CT_2050 rate == 0.
     Must be called after scale_costs(n, 1e3).
     """
+    # AM added 2026-12-07: scenarios with reinvest_rule = lumpsum use the investment-sum rule below;
+    # every other scenario keeps the annualised rule of this function unchanged.
+    if str(SCENARIO_SETUP.get("reinvest_rule", "none")).strip().lower() == "lumpsum":
+        return add_ct_reinvestment_constraint_lumpsum(n, sns, SCENARIO_SETUP, snakemake)
     reinvest_carriers = ['wind', 'wind_low', 'solar_pv', 'solar_pv_low']
     # Storage carriers included in the reinvestment pool (alongside RE generators).
     # PHS excluded: resource-constrained, decades-long lead times, not a realistic
@@ -590,3 +599,156 @@ def add_ct_reinvestment_constraint_multiyear(n, sns, SCENARIO_SETUP, snakemake):
             f"({len(add_gens)} generators, {len(add_sus)} storage units)"
         )
 # AM added -----------------------------------------------------------------------
+
+
+# AM added 2026-12-07 ------------------------------------------------------------
+def add_ct_reinvestment_constraint_lumpsum(n, sns, SCENARIO_SETUP, snakemake):
+    """
+    CT revenue recycling as an investment sum ("lump sum"), on top of a solved reference run.
+
+    For every period y with a carbon tax (up to reinvest_until):
+
+        sum(p_nom x investment per MW) of new wind and PV built in y
+            >=  the same sum in the reference run  +  reinvest_fraction x years x rate(y) x E_ref(y)
+
+    investment per MW = overnight capex x total_vs_overnight_capex_ratio (construction interest),
+    without annuity and without FOM. E_ref(y) = emissions of the reference run in period y.
+    The right-hand side is a fixed number taken from a solved run, so the constraint does not
+    put a price on the emissions of the run it is added to.
+
+    years: 1 for the first period with a tax (the tax starts in that year), otherwise the length
+    of the block the period stands for (5 for 2035, 2040, ...). rate(y) is read from the row
+    reinvest_tax_path of emissions.xlsx (sheet carbon_tax); for the blocks after the first one
+    that row holds the block mean of the yearly rates.
+
+    Runs over several periods are built as a chain: the run with reinvest_until = 2035 takes the
+    run with reinvest_until = 2030 as reference, and so on. Floors of earlier periods are carried
+    over unchanged from the reference (outputs/reinvest_floors.csv); only the periods that the
+    reference does not have yet are computed from the reference's emissions and new build.
+
+    Columns in the scenario file (all optional except reinvest_rule):
+        reinvest_rule        lumpsum
+        reinvest_reference   reference run (default: scenario name without trailing _R / _R<digits>)
+        reinvest_tax_path    row of the carbon_tax sheet (default: the run's own carbon_tax)
+        reinvest_until       last period with a floor (default: last period of the run)
+        reinvest_fraction    share of the tax that is reinvested (default 1.0)
+
+    Must be called after scale_costs(n, 1e3): everything here is in kZAR.
+    """
+    from add_electricity import load_extendable_parameters
+
+    reinvest_carriers = ['wind', 'wind_low', 'solar_pv', 'solar_pv_low']
+    name = SCENARIO_SETUP.name
+
+    def opt(key, default):
+        v = SCENARIO_SETUP.get(key, default)
+        if v is None or (isinstance(v, float) and pd.isna(v)) or str(v).strip().lower() in ("none", "", "nan"):
+            return default
+        return v
+
+    periods = [int(y) for y in n.investment_periods]
+    reference = str(opt("reinvest_reference", re.sub(r"_R\d*$", "", name)))
+    fraction = float(opt("reinvest_fraction", 1.0))
+    tax_path = str(opt("reinvest_tax_path", opt("carbon_tax", "")))
+    until = int(float(opt("reinvest_until", periods[-1])))
+    if tax_path == "":
+        raise ValueError(f"{name}: reinvest_rule = lumpsum needs reinvest_tax_path (or a carbon_tax)")
+    if reference == name:
+        raise ValueError(f"{name}: no reference run (set reinvest_reference)")
+
+    working_folder = snakemake.config["scenarios"]["working_folder"]
+    options = snakemake.wildcards.options
+    ref_dir = os.path.join("results", working_folder, reference, options)
+    out_dir = os.path.join("results", working_folder, name, options, "outputs")
+
+    # tax rates [R/tCO2] of the periods
+    ct = pd.read_excel(
+        os.path.join(SCENARIO_SETUP["sub_path"], "emissions.xlsx"), sheet_name="carbon_tax", index_col=0
+    ).loc[tax_path]
+    units = str(ct.pop("units"))
+    if not units.startswith("R/t"):
+        raise ValueError(f"{name}: carbon tax row {tax_path} has units {units}, expected R/t")
+    ct = ct.dropna()
+    ct.index = ct.index.astype(int)
+    rate = {y: float(ct.get(y, 0.0)) for y in periods}
+    taxed = [y for y in periods if rate[y] > 0]
+    targets = [y for y in taxed if y <= until]
+    if not targets:
+        logger.warning(f"CT reinvestment lump sum [{name}]: no period with a tax up to {until}, nothing added")
+        return
+    years = {y: 1 if y == taxed[0] else y - periods[periods.index(y) - 1] for y in taxed}
+
+    # investment per MW [kZAR/MW] by carrier and build year
+    param = load_extendable_parameters(n, SCENARIO_SETUP, snakemake)
+
+    def invest_per_mw(carrier, y):
+        return float(param.loc[("overnight_capex", carrier), y]) * \
+            float(param.loc[("total_vs_overnight_capex_ratio", carrier), y]) / 1e3
+
+    def invest_sum(gens, col):
+        return sum(gens.loc[g, col] * invest_per_mw(gens.loc[g, "carrier"], int(gens.loc[g, "build_year"]))
+                   for g in gens.index)
+
+    # floors already fixed in the reference (earlier stages of a chain)
+    ref_floor_file = os.path.join(ref_dir, "outputs", "reinvest_floors.csv")
+    carried = pd.read_csv(ref_floor_file, index_col=0) if os.path.exists(ref_floor_file) else pd.DataFrame()
+    new_periods = [y for y in targets if y not in carried.index]
+
+    if new_periods:
+        n_ref = pypsa.Network(os.path.join(ref_dir, "networks", "solved.nc"))
+        gen_emissions = pd.read_csv(os.path.join(ref_dir, "outputs", "generator_emissions.csv"), index_col=0)
+        gen_emissions.index = gen_emissions.index.astype(int)                 # kgCO2/MWh by period
+        stand_by = pd.read_csv(os.path.join(ref_dir, "outputs", "generator_stand_by_emissions.csv"),
+                               index_col=[0, 1])
+        if stand_by.abs().sum().sum() > 0:
+            raise ValueError(f"{name}: stand-by emissions of {reference} are not zero; they are not "
+                             "counted here and would have to be added")
+        w = n_ref.snapshot_weightings["generators"]
+        gen_p = n_ref.generators_t.p.mul(w, axis=0).groupby(level=0).sum()   # MWh by period and generator
+
+    rows = []
+    for y in targets:
+        if y in carried.index:
+            row = carried.loc[y].to_dict()
+            row["carried_from"] = reference
+        else:
+            common = gen_emissions.columns.intersection(gen_p.columns)
+            emissions_t = float((gen_p.loc[y, common] * gen_emissions.loc[y, common]).sum()) / 1e3
+            revenue = fraction * years[y] * rate[y] * emissions_t                         # R
+            ref_gens = n_ref.generators.query(
+                "carrier in @reinvest_carriers and build_year == @y and p_nom_extendable")
+            base_invest = invest_sum(ref_gens, "p_nom_opt")                                # kZAR
+            row = dict(reference=reference, emissions_Mt=emissions_t / 1e6, rate_R_t=rate[y],
+                       years=years[y], fraction=fraction, revenue_bn=revenue / 1e9,
+                       reference_invest_bn=base_invest / 1e6,
+                       floor_bn=base_invest / 1e6 + revenue / 1e9, carried_from="")
+        rows.append(pd.Series(row, name=y))
+
+        add_gens = n.generators.query("carrier in @reinvest_carriers and build_year == @y and p_nom_extendable")
+        if add_gens.empty:
+            raise ValueError(f"{name}: no extendable wind or PV with build year {y}")
+        cost = xr.DataArray(
+            [invest_per_mw(c, y) for c in add_gens.carrier], dims=["Generator-ext"],
+            coords={"Generator-ext": add_gens.index.values})
+        # check: the annualised cost in the network must follow from the same investment sum
+        check = pd.Series({g: float(param.loc[("capital_cost", add_gens.loc[g, "carrier"]), y]) / 1e3
+                           for g in add_gens.index})
+        if not np.allclose(check.values, add_gens.capital_cost.values, rtol=1e-6):
+            logger.warning(f"CT reinvestment lump sum [{name}] {y}: capital_cost in the network differs "
+                           "from the parameter table; investment per MW is taken from the table")
+        p_nom = n.model.variables["Generator-p_nom"].sel({"Generator-ext": add_gens.index})
+        lhs = (p_nom * cost).sum("Generator-ext")
+        rhs = float(row["floor_bn"]) * 1e6                                                 # kZAR
+        n.model.add_constraints(lhs >= rhs, name=f"ct_reinvestment_lumpsum_{y}")
+        logger.info(
+            f"CT reinvestment lump sum [{name}] {y}: wind+PV investment >= {row['floor_bn']:.2f} bn ZAR "
+            f"(reference {row['reference']}: {row['reference_invest_bn']:.2f} bn built + "
+            f"{row['fraction']:.0%} x {row['years']} yr x {row['rate_R_t']:.1f} R/t x "
+            f"{row['emissions_Mt']:.2f} Mt = {row['revenue_bn']:.2f} bn)"
+            + (f", carried over from {reference}" if row["carried_from"] else ""))
+
+    floors = pd.DataFrame(rows)
+    floors.index.name = "period"
+    os.makedirs(out_dir, exist_ok=True)
+    floors.to_csv(os.path.join(out_dir, "reinvest_floors.csv"))
+# AM added end -------------------------------------------------------------------
